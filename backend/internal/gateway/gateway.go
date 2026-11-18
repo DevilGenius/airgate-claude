@@ -30,6 +30,7 @@ type AnthropicGateway struct {
 func (g *AnthropicGateway) Info() sdk.PluginInfo {
 	info := BuildPluginInfo()
 	info.Capabilities = append(info.Capabilities, sdk.CapabilityForHostMethod(sdk.RuntimeStateMethod))
+	info.Capabilities = append(info.Capabilities, sdk.CapabilityForHostMethod(sdk.CredentialsCASMethod))
 	return info
 }
 
