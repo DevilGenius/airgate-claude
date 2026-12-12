@@ -41,6 +41,16 @@ func TestNativeMessagesAPIKeyAndOAuthSingleSend(t *testing.T) {
 			if body["model"] != "mapped" {
 				t.Error(body)
 			}
+			tools, _ := body["tools"].([]any)
+			if len(tools) != 1 {
+				t.Errorf("missing tools: %v", body)
+				return
+			}
+			tool, _ := tools[0].(map[string]any)
+			schema, _ := tool["input_schema"].(map[string]any)
+			if tool["strict"] != true || schema["additionalProperties"] != false {
+				t.Errorf("lost strict schema: %v", tool)
+			}
 			_, _ = io.WriteString(w, `{"type":"message","model":"mapped","content":[],"usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":2,"cache_creation_input_tokens":4,"cache_creation":{"ephemeral_1h_input_tokens":4,"ephemeral_5m_input_tokens":0}}}`)
 		}))
 		g := &AnthropicGateway{logger: slog.Default(), stdPool: NewStandardTransportPool(), fpPool: NewFingerprintTransportPool()}
@@ -49,7 +59,13 @@ func TestNativeMessagesAPIKeyAndOAuthSingleSend(t *testing.T) {
 		if err != nil || d.Validate() != nil {
 			t.Fatal(d, err)
 		}
-		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: accountType, Credentials: map[string]string{"api_key": "key", "access_token": "access"}}, Endpoint: server.URL, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"model":"original","max_tokens":10,"messages":[]}`)}}}
+		for _, template := range d.Templates {
+			caps := template.Interfaces[0].Capabilities
+			if err := caps.Supports(protocol.Requirements{Features: []string{"tools", "strict_tools"}}); err != nil {
+				t.Fatal(template.ID, err)
+			}
+		}
+		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: accountType, Credentials: map[string]string{"api_key": "key", "access_token": "access", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"model":"original","max_tokens":10,"messages":[],"tools":[{"name":"read","strict":true,"input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}}]}`)}}}
 		result, err := g.Execute(context.Background(), req, &messagesSink{})
 		server.Close()
 		g.stdPool.Close()
@@ -57,9 +73,68 @@ func TestNativeMessagesAPIKeyAndOAuthSingleSend(t *testing.T) {
 		if err != nil || result.Status != execution.Completed || result.Usage == nil || calls != 1 {
 			t.Fatal(result, err, calls)
 		}
+		if result.Timing.FirstEventMs <= 0 || result.Timing.WSDialMs != 0 || result.Timing.FirstTokenMs != 0 {
+			t.Fatal(result.Timing)
+		}
 		if *result.Usage.CacheTTLSeconds != 3600 || result.Usage.Items[0].Dimensions["input"] != "5" {
 			t.Fatal(result.Usage)
 		}
+	}
+}
+
+func TestNativeMessagesCredentialFailure(t *testing.T) {
+	g := &AnthropicGateway{logger: slog.Default(), stdPool: NewStandardTransportPool(), fpPool: NewFingerprintTransportPool()}
+	defer g.stdPool.Close()
+	defer g.fpPool.Close()
+	g.tokenMgr = newTokenManager(g, g.logger)
+	for _, code := range []int{401, 403, 429, 503} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Retry-After", "7"); w.WriteHeader(code) }))
+		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "key", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"model":"original","messages":[],"max_tokens":10}`)}}}
+		result, err := g.Execute(t.Context(), req, &messagesSink{})
+		server.Close()
+		if err != nil || result.Validate() != nil || result.Failure == nil || result.Failure.HTTPStatus != code || (code == 429 && result.Failure.RetryAfter != 7*time.Second) {
+			t.Fatal(code, result.Failure, err)
+		}
+	}
+}
+
+func TestNativeMessagesStreamRetainsUsageOnDisconnect(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"usage":{"input_tokens":5,"output_tokens":0,"cache_read_input_tokens":2,"cache_creation_input_tokens":0}}}`+"\r\n\r\n")
+			_, _ = io.WriteString(w, `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}`+"\n\n")
+			_, _ = io.WriteString(w, `data: {"type":"message_delta","usage":{"output_tokens":7}}`+"\n\n")
+			if stop {
+				_, _ = io.WriteString(w, `data: {"type":"message_stop"}`+"\n\n")
+			}
+		}))
+		g := &AnthropicGateway{logger: slog.Default(), stdPool: NewStandardTransportPool(), fpPool: NewFingerprintTransportPool()}
+		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "key", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"stream":true,"max_tokens":10,"messages":[]}`)}}}
+		result, err := g.Execute(t.Context(), req, &messagesSink{})
+		server.Close()
+		g.stdPool.Close()
+		g.fpPool.Close()
+		if result.Timing.FirstEventMs <= 0 || result.Timing.FirstTokenMs < result.Timing.FirstEventMs || result.Timing.WSDialMs != 0 {
+			t.Fatal(stop, result.Timing)
+		}
+		if (err == nil) != stop || result.Usage == nil || result.Usage.Complete != stop || result.Usage.Items[0].Dimensions["output"] != "7" {
+			t.Fatalf("stop=%t usage=%+v err=%v", stop, result.Usage, err)
+		}
+	}
+}
+
+func TestMissingMessagesCountersPreserveKnownUsage(t *testing.T) {
+	var usage messagesUsage
+	if m, err := usage.measure(); err != nil || m != nil {
+		t.Fatal(m, err)
+	}
+	if _, err := usage.observe([]byte(`{"usage":{"output_tokens":9,"cache_creation":{"ephemeral_1h_input_tokens":17}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := usage.measure()
+	if err != nil || m == nil || m.Complete || *m.CacheTTLSeconds != 3600 || m.Items[0].Dimensions["output"] != "9" || m.Items[0].Dimensions["cache_write"] != "17" || len(m.Items[0].Dimensions) != 2 {
+		t.Fatal(m, err)
 	}
 }
 

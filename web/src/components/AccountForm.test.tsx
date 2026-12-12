@@ -7,6 +7,7 @@ import type { AccountFormProps } from '@devilgenius/airgate-theme/plugin';
 
 function Harness({
   accountType,
+  mode = 'create',
   credentials = {},
   oauth,
   onBatchImport,
@@ -16,6 +17,7 @@ function Harness({
   onTypeChange = vi.fn(),
 }: {
   accountType?: string;
+  mode?: AccountFormProps['mode'];
   credentials?: Record<string, string>;
   oauth?: AccountFormProps['oauth'];
   onBatchImport?: AccountFormProps['onBatchImport'];
@@ -31,7 +33,7 @@ function Harness({
     <AccountForm
       accountType={currentType}
       credentials={currentCredentials}
-      mode="create"
+      mode={mode}
       oauth={oauth}
       onBatchImport={onBatchImport}
       onBatchModeChange={onBatchModeChange}
@@ -60,6 +62,77 @@ function oauthBridge(overrides: Partial<NonNullable<AccountFormProps['oauth']>> 
 describe('Claude AccountForm', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('locks the account type and collapses masked API credentials when editing', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onTypeChange = vi.fn();
+    render(<Harness mode="edit" accountType="apikey" credentials={{ api_key: 'sample', base_url: 'https://example.test' }}
+      onChange={onChange} onTypeChange={onTypeChange} />);
+
+    const consoleCard = screen.getByRole('button', { name: /Claude Console/ });
+    expect(consoleCard).toBeDisabled();
+    expect(consoleCard).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: /Claude Code/ }));
+    expect(onTypeChange).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    const panel = screen.getByRole('button', { name: /账号凭证 API Key/ });
+    expect(panel).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByDisplayValue('sample')).not.toBeInTheDocument();
+    await user.click(panel);
+    const key = screen.getByLabelText('API Key');
+    expect(key).toHaveAttribute('type', 'password');
+    await user.click(key);
+    expect(key).toHaveAttribute('type', 'text');
+    await user.clear(key);
+    await user.type(key, 'replacement');
+    await user.tab();
+    expect(key).toHaveAttribute('type', 'password');
+    expect(screen.getByLabelText('API 地址')).toHaveValue('https://example.test');
+    expect(onChange).toHaveBeenLastCalledWith({ api_key: 'replacement', base_url: 'https://example.test' });
+    await user.click(panel);
+    expect(screen.queryByDisplayValue('replacement')).not.toBeInTheDocument();
+    expect(screen.queryByText('TLS 指纹 Profile')).not.toBeInTheDocument();
+  });
+
+  it('shows only present OAuth badges and preserves provider settings when editing', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const credentials = {
+      access_token: 'access', refresh_token: 'refresh', expires_at: '2030-01-01',
+      base_url: 'https://example.test', plan_type: 'Pro', subscription_active_until: '2031-01-01',
+    };
+    render(<Harness mode="edit" accountType="oauth" credentials={credentials} oauth={oauthBridge()} onChange={onChange} />);
+    const panel = screen.getByRole('button', { name: /账号凭证 Access Token Refresh Token/ });
+    expect(screen.getByText('Pro')).toBeInTheDocument();
+    expect(screen.getByText('有效期至 2031-01-01')).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent('Session Key');
+    expect(screen.queryByDisplayValue('access')).not.toBeInTheDocument();
+    await user.click(panel);
+    expect(screen.getByLabelText('Access Token')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Refresh Token')).toHaveAttribute('type', 'password');
+    expect(screen.getByLabelText('过期时间')).toHaveValue('2030-01-01');
+    await user.click(screen.getByRole('button', { name: 'TLS 指纹 Profile' }));
+    await user.click(screen.getByRole('option', { name: /固定当前版本/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...credentials, tls_profile: 'bun-2.1.112' });
+    await user.click(screen.getByText('重新授权'));
+    expect(screen.queryByText('批量')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '浏览器授权' }));
+    expect(screen.getByRole('button', { name: '生成授权链接' })).toBeInTheDocument();
+  });
+
+  it('keeps session-key credentials editable across panel toggles', async () => {
+    const user = userEvent.setup();
+    render(<Harness mode="edit" accountType="session_key" credentials={{ session_key: 'session' }} />);
+    expect(screen.queryByText('订阅')).not.toBeInTheDocument();
+    const panel = screen.getByRole('button', { name: /账号凭证 Session Key/ });
+    await user.click(panel);
+    await user.type(screen.getByLabelText('Session Key'), '-updated');
+    await user.click(panel);
+    await user.click(panel);
+    expect(screen.getByLabelText('Session Key')).toHaveValue('session-updated');
+    expect(screen.getByLabelText('Session Key')).toHaveAttribute('type', 'password');
   });
 
   it('switches to Claude Console API key credentials', async () => {

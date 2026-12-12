@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cssVar } from '@devilgenius/airgate-theme';
+import { CredentialInput, CredentialPanel } from './CredentialPanel';
 import type {
   AccountFormProps,
   PluginBatchAccountInput,
@@ -13,7 +14,9 @@ const inputStyle: React.CSSProperties = {
   display: 'block',
   width: '100%',
   borderRadius: cssVar('radiusMd'),
-  border: `1px solid ${cssVar('glassBorder')}`,
+  borderWidth: '1px',
+  borderStyle: 'solid',
+  borderColor: cssVar('glassBorder'),
   backgroundColor: cssVar('bgSurface'),
   padding: '0.5rem 0.75rem',
   fontSize: '0.875rem',
@@ -22,6 +25,12 @@ const inputStyle: React.CSSProperties = {
   fontVariantLigatures: 'none',
   fontFeatureSettings: '"liga" 0, "calt" 0',
   transition: 'border-color 0.2s, box-shadow 0.2s',
+};
+
+const editInputStyle: React.CSSProperties = {
+  ...inputStyle,
+  borderColor: cssVar('border'),
+  backgroundColor: cssVar('fieldBackground'),
 };
 
 const labelStyle: React.CSSProperties = {
@@ -35,7 +44,9 @@ const labelStyle: React.CSSProperties = {
 };
 
 const cardStyle: React.CSSProperties = {
-  border: `1px solid ${cssVar('glassBorder')}`,
+  borderWidth: '1px',
+  borderStyle: 'solid',
+  borderColor: cssVar('glassBorder'),
   borderRadius: cssVar('radiusLg'),
   padding: '0.5rem 0.75rem',
   cursor: 'pointer',
@@ -76,7 +87,9 @@ const pillStyle: React.CSSProperties = {
   fontSize: '0.75rem',
   cursor: 'pointer',
   transition: 'all 0.15s',
-  border: `1px solid ${cssVar('glassBorder')}`,
+  borderWidth: '1px',
+  borderStyle: 'solid',
+  borderColor: cssVar('glassBorder'),
   color: cssVar('textSecondary'),
   backgroundColor: 'transparent',
 };
@@ -197,7 +210,12 @@ function parseSessionKeys(text: string): string[] {
 
 // ── 状态提示组件 ──
 
-function CustomSelect({ value, options, onChange }: { value: string; options: SelectOption[]; onChange: (value: string) => void }) {
+function CustomSelect({ value, options, onChange, editing }: {
+  value: string;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+  editing: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const selected = options.find((option) => option.value === value);
@@ -212,16 +230,32 @@ function CustomSelect({ value, options, onChange }: { value: string; options: Se
   }, [open]);
 
   return (
-    <div ref={ref} style={selectWrapStyle}>
+    <div ref={ref} style={selectWrapStyle}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.stopPropagation();
+          setOpen(false);
+          ref.current?.querySelector('button')?.focus();
+        }
+      }}
+    >
       <button
         type="button"
-        style={{ ...selectButtonStyle, ...(open ? selectButtonOpenStyle : null) }}
+        style={{
+          ...selectButtonStyle,
+          ...(editing && { borderColor: cssVar('border'), backgroundColor: cssVar('fieldBackground') }),
+          ...(open && selectButtonOpenStyle),
+        }}
+        aria-label="TLS 指纹 Profile"
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
         <span style={selectButtonTextStyle}>{selected?.label ?? ''}</span>
-        <span aria-hidden="true" style={selectCaretStyle}>v</span>
+        <span aria-hidden="true" style={selectCaretStyle}>▾</span>
       </button>
       {open && (
         <div role="listbox" style={selectDropdownStyle}>
@@ -273,8 +307,7 @@ function StatusMessage({ status }: { status: { type: 'info' | 'success' | 'error
 export function AccountForm({
   credentials,
   onChange,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  mode: _mode,
+  mode,
   accountType: propType,
   onAccountTypeChange,
   onSuggestedName,
@@ -282,9 +315,10 @@ export function AccountForm({
   onBatchImport,
   oauth,
 }: AccountFormProps) {
-  const [category, setCategory] = useState<UICategory>(
-    detectCategory(propType, credentials),
-  );
+  const editing = mode === 'edit';
+  const fieldStyle = editing ? editInputStyle : inputStyle;
+  const [localCategory, setCategory] = useState<UICategory>(() => detectCategory(propType, credentials));
+  const category = editing ? detectCategory(propType, credentials) : localCategory;
   const [acquireMethod, setAcquireMethod] = useState<AcquireMethod>(
     detectAcquireMethod(propType, credentials),
   );
@@ -304,7 +338,7 @@ export function AccountForm({
 
   // 是否处于批量模式（需要隐藏外层"下一步/创建"按钮）
   const isBatchActive =
-    category === 'claude_code' && acquireMethod === 'session_key' && sessionKeyMode === 'batch';
+    !editing && category === 'claude_code' && acquireMethod === 'session_key' && sessionKeyMode === 'batch';
   const sessionKeys = useMemo(() => parseSessionKeys(batchText), [batchText]);
   const successfulBatchCount = useMemo(
     () => batchResults.filter((r) => r.status === 'ok').length,
@@ -402,10 +436,9 @@ export function AccountForm({
       setOauthStatus(null);
       resetBatchState();
       setSessionKeyMode('single');
-      const type = resolveAccountType('claude_code', method);
-      onAccountTypeChange?.(type);
+      if (!editing) onAccountTypeChange?.(resolveAccountType('claude_code', method));
     },
-    [onAccountTypeChange, resolveAccountType, resetBatchState],
+    [editing, onAccountTypeChange, resolveAccountType, resetBatchState],
   );
 
   // 切换 Session Key 单个/批量
@@ -487,7 +520,7 @@ export function AccountForm({
     cursor: disabled ? 'not-allowed' : 'pointer',
     backgroundColor: cssVar('primary'),
     color: 'white',
-    border: 'none',
+    borderWidth: 0,
     fontWeight: 500,
     width: 'auto',
     opacity: disabled ? 0.6 : 1,
@@ -498,127 +531,112 @@ export function AccountForm({
     cursor: disabled ? 'not-allowed' : 'pointer',
     backgroundColor: 'transparent',
     color: cssVar('primary'),
-    border: `1px solid ${cssVar('primary')}`,
+    borderColor: cssVar('primary'),
     width: 'auto',
     opacity: disabled ? 0.6 : 1,
   });
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-
-      {/* ── 大类选择：Claude Code / Claude Console ── */}
-      <div>
-        <span style={labelStyle}>账号类型 *</span>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-          <div
-            style={category === 'claude_code' ? cardActiveStyle : cardStyle}
-            onClick={() => handleCategoryChange('claude_code')}
-          >
-            <div style={accountTypeTitleStyle}>Claude Code</div>
-            <div style={accountTypeDescStyle}>OAuth / Session Key</div>
-          </div>
-          <div
-            style={category === 'claude_console' ? cardActiveStyle : cardStyle}
-            onClick={() => handleCategoryChange('claude_console')}
-          >
-            <div style={accountTypeTitleStyle}>Claude Console</div>
-            <div style={accountTypeDescStyle}>API Key</div>
-          </div>
-        </div>
+  const categories: UICategory[] = editing ? ['claude_console', 'claude_code'] : ['claude_code', 'claude_console'];
+  const typeCards = (
+    <div>
+      <span style={labelStyle}>{editing ? '账号类型' : '账号类型 *'}</span>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+        {categories.map((type) => {
+          const active = category === type;
+          const consoleAccount = type === 'claude_console';
+          return (
+            <button
+              key={type}
+              type="button"
+              disabled={editing}
+              aria-pressed={active}
+              style={{
+                ...(active ? cardActiveStyle : cardStyle),
+                backgroundColor: active ? cssVar('primarySubtle') : 'transparent',
+                textAlign: 'left', minWidth: 0,
+                ...(editing && {
+                  borderColor: active ? cssVar('primary') : cssVar('border'),
+                  cursor: active ? 'default' : 'not-allowed', opacity: active ? 1 : 0.4,
+                }),
+              }}
+              onClick={() => handleCategoryChange(type)}
+            >
+              <span style={{ ...accountTypeTitleStyle, display: 'block' }}>{consoleAccount ? 'Claude Console' : 'Claude Code'}</span>
+              <span style={{ ...accountTypeDescStyle, display: 'block' }}>{consoleAccount ? 'API Key' : 'OAuth / Session Key'}</span>
+            </button>
+          );
+        })}
       </div>
+    </div>
+  );
 
-      {/* ══════════════════════════════════════════════ */}
-      {/* ── Claude Console（API Key）                 ── */}
-      {/* ══════════════════════════════════════════════ */}
-      {category === 'claude_console' && (
-        <>
-          <div>
-            <label style={labelStyle}>
-              API Key <span style={{ color: cssVar('danger') }}>*</span>
-            </label>
-            <input
-              type="password"
-              style={inputStyle}
-              placeholder="sk-ant-api03-..."
-              value={credentials.api_key ?? ''}
-              onChange={(e) => updateField('api_key', e.target.value)}
-            />
-          </div>
-          <div>
-            <label style={labelStyle}>Base URL</label>
-            <input
-              type="text"
-              style={inputStyle}
-              placeholder="https://api.anthropic.com"
-              value={credentials.base_url ?? ''}
-              onChange={(e) => updateField('base_url', e.target.value)}
-            />
-            <div style={{ ...descStyle, marginTop: '0.375rem' }}>留空使用官方 Anthropic API</div>
-          </div>
-        </>
-      )}
-
-      {/* ══════════════════════════════════════════════ */}
-      {/* ── Claude Code（OAuth 系列）                 ── */}
-      {/* ══════════════════════════════════════════════ */}
-      {category === 'claude_code' && (
+  const authorization = category === 'claude_code' && (!editing || oauth)
+    ? (
         <>
           {/* ── 获取方式选择 ── */}
           <div>
-            <span style={labelStyle}>获取方式</span>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <span
+            {!editing && <span style={labelStyle}>获取方式</span>}
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                aria-pressed={acquireMethod === 'session_key'}
                 style={acquireMethod === 'session_key' ? pillActiveStyle : pillStyle}
                 onClick={() => handleAcquireMethodChange('session_key')}
               >
                 Session Key 自动获取
-              </span>
-              <span
+              </button>
+              <button
+                type="button"
+                aria-pressed={acquireMethod === 'browser_oauth'}
                 style={acquireMethod === 'browser_oauth' ? pillActiveStyle : pillStyle}
                 onClick={() => handleAcquireMethodChange('browser_oauth')}
               >
                 浏览器授权
-              </span>
+              </button>
             </div>
           </div>
 
           {/* ── Session Key 获取方式 ── */}
           {acquireMethod === 'session_key' && (
-            <div style={sectionStyle}>
+            <div style={editing ? undefined : sectionStyle}>
               {/* 单个 / 批量 模式切换 */}
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
-                <span
-                  style={sessionKeyMode === 'single' ? pillActiveStyle : pillStyle}
-                  onClick={() => handleSessionKeyModeChange('single')}
-                >
-                  单个
-                </span>
-                <span
-                  style={sessionKeyMode === 'batch' ? pillActiveStyle : pillStyle}
-                  onClick={() => handleSessionKeyModeChange('batch')}
-                >
-                  批量
-                </span>
-              </div>
+              {!editing && (
+                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                  <span
+                    style={sessionKeyMode === 'single' ? pillActiveStyle : pillStyle}
+                    onClick={() => handleSessionKeyModeChange('single')}
+                  >
+                    单个
+                  </span>
+                  <span
+                    style={sessionKeyMode === 'batch' ? pillActiveStyle : pillStyle}
+                    onClick={() => handleSessionKeyModeChange('batch')}
+                  >
+                    批量
+                  </span>
+                </div>
+              )}
 
               {/* ── 单个模式 ── */}
-              {sessionKeyMode === 'single' && (
+              {!isBatchActive && (
                 <>
-                  <div>
-                    <label style={labelStyle}>
-                      Session Key <span style={{ color: cssVar('danger') }}>*</span>
-                    </label>
-                    <input
-                      type="password"
-                      style={inputStyle}
-                      placeholder="sk-ant-sid01-..."
-                      value={credentials.session_key ?? ''}
-                      onChange={(e) => updateField('session_key', e.target.value)}
-                    />
-                    <div style={{ ...descStyle, marginTop: '0.375rem' }}>
-                      在 claude.ai 的浏览器 Cookie 中获取 sessionKey 值
+                  {!editing && (
+                    <div>
+                      <label style={labelStyle}>
+                        Session Key <span style={{ color: cssVar('danger') }}>*</span>
+                      </label>
+                      <input
+                        type="password"
+                        style={inputStyle}
+                        placeholder="sk-ant-sid01-..."
+                        value={credentials.session_key ?? ''}
+                        onChange={(e) => updateField('session_key', e.target.value)}
+                      />
+                      <div style={{ ...descStyle, marginTop: '0.375rem' }}>
+                        在 claude.ai 的浏览器 Cookie 中获取 sessionKey 值
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {oauth && (
                     <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -637,7 +655,7 @@ export function AccountForm({
               )}
 
               {/* ── 批量模式 ── */}
-              {sessionKeyMode === 'batch' && (
+              {isBatchActive && (
                 <>
                   {batchPhase === 'input' && (
                     <>
@@ -814,67 +832,150 @@ export function AccountForm({
               <StatusMessage status={oauthStatus} />
             </div>
           )}
+        </>
+      )
+    : null;
 
-          {/* ── Token 字段（批量模式下隐藏） ── */}
-          {!isBatchActive && (credentials.access_token ? (
+  const address = (
+    <div>
+      <label style={labelStyle}>
+        {editing ? 'API 地址' : 'Base URL'}
+        <input
+          type="text"
+          style={{ ...fieldStyle, marginTop: '0.375rem', fontWeight: 400, letterSpacing: 'normal', textTransform: 'none' }}
+          placeholder="https://api.anthropic.com"
+          value={credentials.base_url ?? ''}
+          onChange={(e) => updateField('base_url', e.target.value)}
+        />
+      </label>
+      <div style={descStyle}>留空使用官方 Anthropic API</div>
+    </div>
+  );
+
+  const tlsProfile = (
+    <div>
+      <label style={labelStyle}>TLS 指纹 Profile</label>
+      <CustomSelect
+        editing={editing}
+        value={credentials.tls_profile ?? 'auto'}
+        onChange={(value) => updateField('tls_profile', value)}
+        options={[
+          { value: 'auto', label: 'Auto（默认，跟随最新 baseline）' },
+          { value: 'bun-2.1.112', label: 'bun-2.1.112（固定当前版本）' },
+        ]}
+      />
+      <div style={{ ...descStyle, marginTop: '0.375rem' }}>
+        Auto 自动使用网关内置的最新 Claude CLI 指纹；若上游风控与网关升级节奏不匹配，可手动固定某一 baseline。
+      </div>
+    </div>
+  );
+
+  const tokenFields = [
+    ['access_token', 'Access Token'],
+    ['refresh_token', 'Refresh Token'],
+  ] as const;
+  const consoleAccount = category === 'claude_console';
+  const plan = credentials.plan_type?.trim();
+  const subscriptionUntil = credentials.subscription_active_until?.trim();
+  const badges = consoleAccount
+    ? (credentials.api_key ? ['API Key'] : [])
+    : [...tokenFields, ['session_key', 'Session Key']].filter(([key]) => credentials[key]).map(([, label]) => label);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {typeCards}
+      {editing && !consoleAccount && (plan || subscriptionUntil) && (
+        <div style={{
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem',
+          padding: '0.5rem 0.75rem', borderRadius: cssVar('radiusLg'),
+          border: `1px solid ${cssVar('border')}`, backgroundColor: cssVar('surfaceSecondary'),
+          fontSize: '0.6875rem', lineHeight: 1.2, color: cssVar('textSecondary'), overflowWrap: 'anywhere',
+        }}>
+          <span style={{ fontWeight: 500, letterSpacing: '0.05em' }}>订阅</span>
+          {plan && <span style={{
+            padding: '0.0625rem 0.375rem', borderRadius: '9999px', fontWeight: 600,
+            color: cssVar('primary'), backgroundColor: cssVar('primarySubtle'),
+          }}>{plan}</span>}
+          {subscriptionUntil && <span style={{ color: cssVar('textTertiary') }}>有效期至 {subscriptionUntil}</span>}
+        </div>
+      )}
+      {editing ? (
+        <CredentialPanel key={category} badges={badges}>
+          {consoleAccount ? (
             <>
+              {address}
               <div>
-                <label style={labelStyle}>Access Token</label>
-                <input type="password" style={{ ...inputStyle, opacity: 0.7 }} value={credentials.access_token ?? ''} readOnly />
-              </div>
-              <div>
-                <label style={labelStyle}>Refresh Token</label>
-                <input type="password" style={{ ...inputStyle, opacity: 0.7 }} value={credentials.refresh_token ?? ''} readOnly />
-              </div>
-              <div>
-                <label style={labelStyle}>过期时间</label>
-                <input type="text" style={{ ...inputStyle, opacity: 0.7 }} value={credentials.expires_at ?? ''} readOnly />
+                <label style={labelStyle}>API Key</label>
+                <CredentialInput label="API Key" style={fieldStyle} placeholder="sk-ant-api03-..."
+                  value={credentials.api_key ?? ''} onChange={(value) => updateField('api_key', value)} />
               </div>
             </>
           ) : (
-            <div style={{ ...descStyle, color: cssVar('textSecondary'), padding: '0.5rem 0' }}>
-              通过上方 Session Key 或浏览器授权获取 Token
-            </div>
-          ))}
-
-          {/* ── Base URL（批量模式下隐藏） ── */}
-          {!isBatchActive && (
-            <div>
-              <label style={labelStyle}>Base URL</label>
-              <input
-                type="text"
-                style={inputStyle}
-                placeholder="https://api.anthropic.com"
-                value={credentials.base_url ?? ''}
-                onChange={(e) => updateField('base_url', e.target.value)}
-              />
-              <div style={{ ...descStyle, marginTop: '0.375rem' }}>留空使用官方 Anthropic API</div>
-            </div>
-          )}
-
-          {/* ── TLS 指纹 profile（批量模式下隐藏） ── */}
-          {!isBatchActive && (
-            <div>
-              <label style={labelStyle}>TLS 指纹 Profile</label>
-              <CustomSelect
-                value={credentials.tls_profile ?? 'auto'}
-                onChange={(value) => updateField('tls_profile', value)}
-                options={[
-                  { value: 'auto', label: 'Auto（默认，跟随最新 baseline）' },
-                  { value: 'bun-2.1.112', label: 'bun-2.1.112（固定当前版本）' },
-                ]}
-              />
-              <div style={{ ...descStyle, marginTop: '0.375rem' }}>
-                Auto 自动使用网关内置的最新 Claude CLI 指纹；若上游风控与网关升级节奏不匹配，可手动固定某一 baseline。
+            <>
+              {tokenFields.map(([key, label]) => credentials[key] && (
+                <div key={key}>
+                  <label style={labelStyle}>{label}</label>
+                  <CredentialInput label={label} style={fieldStyle} value={credentials[key]} />
+                </div>
+              ))}
+              <div>
+                <label style={labelStyle}>Session Key</label>
+                <CredentialInput label="Session Key" style={fieldStyle} placeholder="sk-ant-sid01-..."
+                  value={credentials.session_key ?? ''} onChange={(value) => updateField('session_key', value)} />
               </div>
-            </div>
+              {credentials.expires_at && (
+                <div>
+                  <label style={labelStyle}>过期时间</label>
+                  <input aria-label="过期时间" style={fieldStyle} value={credentials.expires_at} readOnly />
+                </div>
+              )}
+              {address}
+              {tlsProfile}
+              {authorization && (
+                <details>
+                  <summary style={{ ...labelStyle, display: 'list-item', cursor: 'pointer' }}>重新授权</summary>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>{authorization}</div>
+                </details>
+              )}
+            </>
           )}
-
-          {/*
-            注：claude_code_only 已上移到分组级（Core: group.plugin_settings.claude.claude_code_only）。
-            此处不再提供账号级开关；插件仍保留 credentials.claude_code_only 的兼容读取，
-            但新建/编辑不暴露该字段。
-          */}
+        </CredentialPanel>
+      ) : consoleAccount ? (
+        <>
+          <div>
+            <label style={labelStyle}>API Key <span style={{ color: cssVar('danger') }}>*</span></label>
+            <input type="password" style={inputStyle} placeholder="sk-ant-api03-..."
+              value={credentials.api_key ?? ''} onChange={(e) => updateField('api_key', e.target.value)} />
+          </div>
+          {address}
+        </>
+      ) : (
+        <>
+          {authorization}
+          {!isBatchActive && (
+            <>
+              {credentials.access_token ? (
+                <>
+                  {tokenFields.map(([key, label]) => (
+                    <div key={key}>
+                      <label style={labelStyle}>{label}</label>
+                      <input type="password" style={{ ...inputStyle, opacity: 0.7 }} value={credentials[key] ?? ''} readOnly />
+                    </div>
+                  ))}
+                  <div>
+                    <label style={labelStyle}>过期时间</label>
+                    <input type="text" style={{ ...inputStyle, opacity: 0.7 }} value={credentials.expires_at ?? ''} readOnly />
+                  </div>
+                </>
+              ) : (
+                <div style={{ ...descStyle, color: cssVar('textSecondary'), padding: '0.5rem 0' }}>
+                  通过上方 Session Key 或浏览器授权获取 Token
+                </div>
+              )}
+              {address}
+              {tlsProfile}
+            </>
+          )}
         </>
       )}
     </div>

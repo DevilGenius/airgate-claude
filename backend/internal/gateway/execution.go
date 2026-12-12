@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,24 +11,32 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DevilGenius/airgate-sdk/execution"
 	"github.com/DevilGenius/airgate-sdk/metering"
 	"github.com/DevilGenius/airgate-sdk/protocol"
+	"github.com/DevilGenius/airgate-sdk/protocol/generation"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
+	"github.com/tidwall/gjson"
 )
 
-const nativeMessagesScheme = "claude.messages.tokens"
+const nativeMessagesScheme = generation.MessagesTokens
 
 var _ execution.Executor = (*AnthropicGateway)(nil)
 
 func (g *AnthropicGateway) Describe(context.Context) (execution.Description, error) {
-	endpoint := execution.Endpoint{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, HTTPPaths: []string{"/v1/messages"}, MeterScheme: nativeMessagesScheme, MeterVersion: 1, Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "reasoning", "cache_control", "sampling", "images"}}}
-	return execution.Description{ContractVersion: 1, Templates: []execution.Template{
+	endpoint := execution.Endpoint{
+		Interface:   protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"},
+		BaseURLRule: execution.BaseURLRule{Default: defaultBaseURL, OptionalSuffix: "/v1"},
+		HTTPPaths:   generation.HTTPPaths("messages"), MeterScheme: nativeMessagesScheme, MeterVersion: 1,
+		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "strict_tools", "reasoning", "cache_control", "sampling", "image"}},
+	}
+	return execution.Description{ContractVersion: execution.ContractVersion, Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}},
 		{ID: "oauth", AccountType: "oauth", Interfaces: []execution.Endpoint{endpoint}},
 		{ID: "session_key", AccountType: "session_key", Interfaces: []execution.Endpoint{endpoint}},
-	}, MeterSchemes: []metering.Scheme{{ID: nativeMessagesScheme, Version: 1, Dimensions: metering.TokenDimensions(), CacheTTL: &metering.CacheTTL{Values: []int64{300, 3600}, Default: 300}}}}, nil
+	}, MeterSchemes: []metering.Scheme{generation.TokenMeter("messages")}}, nil
 }
 
 func nativeMessagesFailure(evidence execution.Evidence, class execution.FailureClass, message string) execution.Result {
@@ -109,9 +116,6 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		encoded = preprocessOAuthBody(encoded, account)
 	}
 	base := resolveBaseURL(account.Credentials)
-	if req.Endpoint != "" {
-		base = req.Endpoint
-	}
 	u, err := url.Parse(strings.TrimRight(base, "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nativeMessagesFailure(execution.NotSent, execution.InvalidRequest, "invalid endpoint"), nil
@@ -125,6 +129,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	setAnthropicAuthHeaders(upstream, account, headers, req.Model)
 	client := *g.getHTTPClient(account, stream)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	start := time.Now()
 	response, err := client.Do(upstream)
 	if err != nil {
 		return nativeMessagesFailure(execution.PossiblyExecuted, execution.Transient, "upstream transport failed"), err
@@ -132,20 +137,11 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		_, _ = io.CopyN(io.Discard, response.Body, 64<<10)
-		class, evidence := execution.InvalidRequest, execution.Rejected
-		switch response.StatusCode {
-		case 401, 403:
-			class = execution.Authentication
-		case 429:
-			class = execution.RateLimited
-		case 404, 405:
-			class = execution.Unsupported
-		default:
-			if response.StatusCode >= 500 {
-				class, evidence = execution.Transient, execution.PossiblyExecuted
-			}
+		failure := execution.HTTPFailure(response.StatusCode, response.Header)
+		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed {
+			failure.Failure.Class = execution.Unsupported
 		}
-		return nativeMessagesFailure(evidence, class, "upstream HTTP "+strconv.Itoa(response.StatusCode)), nil
+		return failure, nil
 	}
 	result := execution.Result{Status: execution.Completed, Evidence: execution.Executed}
 	usage := messagesUsage{}
@@ -157,8 +153,15 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		if len(data) > 32<<20 {
 			return result, errors.New("response exceeds limit")
 		}
+		result.Timing.Observe(start, false)
 		if _, err := usage.observe(data); err != nil {
 			return result, err
+		}
+		for _, block := range gjson.GetBytes(data, "content").Array() {
+			if block.Get("text").String() != "" || block.Get("thinking").String() != "" || block.Get("type").String() == "tool_use" {
+				result.Timing.FirstTokenMs = result.Timing.FirstEventMs
+				break
+			}
 		}
 		result.Usage, err = usage.measure()
 		if err != nil {
@@ -169,54 +172,50 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	if !strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		return result, errors.New("upstream did not return SSE")
 	}
-	scanner := bufio.NewScanner(response.Body)
-	scanner.Buffer(make([]byte, 64<<10), 4<<20)
-	var event bytes.Buffer
-	terminal := false
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if event.Len()+len(line)+1 > 4<<20 {
-			return result, errors.New("SSE event exceeds limit")
+	reader := generation.NewSSEReader(response.Body)
+	for {
+		frame, payload, err := reader.Read()
+		if err == io.EOF {
+			return result, errors.New("incomplete Messages stream")
 		}
-		event.Write(line)
-		event.WriteByte('\n')
-		if len(line) != 0 {
-			continue
+		if err != nil {
+			return result, err
 		}
-		var payload [][]byte
-		for _, line := range bytes.Split(event.Bytes(), []byte("\n")) {
-			if bytes.HasPrefix(line, []byte("data:")) {
-				payload = append(payload, bytes.TrimSpace(line[5:]))
-			}
-		}
+		var kind string
 		if len(payload) > 0 {
-			if terminal {
-				return result, errors.New("data after terminal event")
-			}
-			kind, err := usage.observe(bytes.Join(payload, []byte("\n")))
+			previous := usage
+			kind, err = usage.observe(payload)
 			if err != nil {
 				return result, err
 			}
-			terminal = kind == "message_stop"
+			if kind != "" && kind != "ping" && result.Timing.FirstTokenMs == 0 {
+				result.Timing.Observe(start, isAnthropicOutputEvent(string(payload), kind))
+			}
+			// Preserve the latest valid counters if the stream breaks. A
+			// cumulative snapshot is provisional until message_stop.
+			if usage != previous || kind == "message_stop" {
+				measurement, err := usage.measure()
+				if err != nil {
+					return result, err
+				}
+				if measurement != nil && kind != "message_stop" {
+					measurement.Complete = false
+				}
+				result.Usage = measurement
+			}
 		}
-		if err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: append([]byte(nil), event.Bytes()...)}}); err != nil {
+		if err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: frame}}); err != nil {
 			return result, err
 		}
-		event.Reset()
+		if kind == "message_stop" {
+			return result, nil
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		return result, err
-	}
-	if !terminal || event.Len() > 0 {
-		return result, errors.New("incomplete Messages stream")
-	}
-	result.Usage, err = usage.measure()
-	return result, err
 }
 
 type messagesUsage struct {
 	Input, Output *int64
-	Read, Write   int64
+	Read, Write   *int64
 	TTL           *int64
 }
 
@@ -257,18 +256,20 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 			u.Output = v.Output
 		}
 		if v.Read != nil {
-			u.Read = *v.Read
+			u.Read = v.Read
 		}
 		if v.Write != nil {
-			u.Write = *v.Write
+			u.Write = v.Write
 		}
 		if v.Creation != nil {
 			if v.Creation.Short < 0 || v.Creation.Long < 0 || (v.Creation.Short > 0 && v.Creation.Long > 0) {
 				return "", errors.New("mixed cache TTL cannot be priced by this scheme")
 			}
-			if v.Creation.Short+v.Creation.Long != u.Write {
+			total := v.Creation.Short + v.Creation.Long
+			if u.Write != nil && total != *u.Write {
 				return "", errors.New("inconsistent cache creation usage")
 			}
+			u.Write = &total
 			ttl := int64(300)
 			if v.Creation.Long > 0 {
 				ttl = 3600
@@ -279,15 +280,18 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 	return event.Type, nil
 }
 func (u *messagesUsage) measure() (*metering.Measurement, error) {
-	if u.Input == nil || u.Output == nil {
-		return nil, errors.New("Messages usage incomplete")
-	}
 	dimensions := map[string]string{}
-	for key, value := range map[string]int64{"input": *u.Input, "output": *u.Output, "cache_read": u.Read, "cache_write": u.Write} {
-		if value < 0 {
+	for key, value := range map[string]*int64{"input": u.Input, "output": u.Output, "cache_read": u.Read, "cache_write": u.Write} {
+		if value == nil {
+			continue
+		}
+		if *value < 0 {
 			return nil, errors.New("negative token usage")
 		}
-		dimensions[key] = strconv.FormatInt(value, 10)
+		dimensions[key] = strconv.FormatInt(*value, 10)
 	}
-	return &metering.Measurement{Scheme: nativeMessagesScheme, Version: 1, Complete: true, CacheTTLSeconds: u.TTL, Items: []metering.Item{{Dimensions: dimensions}}}, nil
+	if len(dimensions) == 0 {
+		return nil, nil
+	}
+	return &metering.Measurement{Scheme: nativeMessagesScheme, Version: 1, Complete: len(dimensions) == len(metering.TokenDimensions()), CacheTTLSeconds: u.TTL, Items: []metering.Item{{Dimensions: dimensions}}}, nil
 }

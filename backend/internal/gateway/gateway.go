@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DevilGenius/airgate-sdk/devkit/modelprobe"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -100,10 +101,6 @@ func (g *AnthropicGateway) Stop(_ context.Context) error {
 
 func (g *AnthropicGateway) Platform() string {
 	return PluginPlatform
-}
-
-func (g *AnthropicGateway) Models() []sdk.ModelInfo {
-	return AllModelSpecs()
 }
 
 func (g *AnthropicGateway) Routes() []sdk.RouteDefinition {
@@ -221,8 +218,13 @@ func (g *AnthropicGateway) QueryQuota(ctx context.Context, credentials map[strin
 }
 
 // HandleRequest 处理 Core 透传的自定义请求
-func (g *AnthropicGateway) HandleRequest(ctx context.Context, _, path, _ string, _ http.Header, body []byte) (int, http.Header, []byte, error) {
+func (g *AnthropicGateway) HandleRequest(ctx context.Context, method, path, _ string, _ http.Header, body []byte) (int, http.Header, []byte, error) {
 	switch path {
+	case "accounts/models":
+		return modelprobe.Handle(ctx, method, body, defaultBaseURL, func(headers http.Header, key string) {
+			headers.Set("x-api-key", key)
+			headers.Set("anthropic-version", DefaultAnthropicVersion)
+		})
 	case "oauth/start":
 		// 生成 OAuth 授权链接（浏览器 PKCE 流程）
 		resp, err := g.StartOAuth()

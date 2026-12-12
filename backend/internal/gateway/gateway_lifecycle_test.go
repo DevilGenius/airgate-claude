@@ -23,8 +23,8 @@ func TestGatewayLifecycleAndMetadataMethods(t *testing.T) {
 	if g.Platform() != PluginPlatform {
 		t.Fatalf("Platform = %q", g.Platform())
 	}
-	if len(g.Models()) == 0 {
-		t.Fatalf("Models returned empty list")
+	if d, err := g.Describe(t.Context()); err != nil || d.Validate() != nil || len(d.Templates) == 0 {
+		t.Fatal("missing execution templates", err)
 	}
 	if len(g.Routes()) == 0 {
 		t.Fatalf("Routes returned empty list")
