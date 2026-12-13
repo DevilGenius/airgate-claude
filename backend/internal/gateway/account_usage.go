@@ -17,7 +17,7 @@ type accountUsageWindow struct {
 	Group        string  `json:"group,omitempty"`
 	UsedPercent  float64 `json:"used_percent"`
 	ResetAt      string  `json:"reset_at,omitempty"`
-	ResetSeconds int     `json:"reset_seconds,omitempty"`
+	ResetSeconds int     `json:"reset_seconds,omitzero"`
 	UpdatedAt    string  `json:"updated_at,omitempty"`
 }
 

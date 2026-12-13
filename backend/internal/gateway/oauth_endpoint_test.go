@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +42,7 @@ func newOAuthFixtureServer(t *testing.T) *httptest.Server {
 
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/oauth/team/authorize":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			if err := json.UnmarshalRead(r.Body, &body); err != nil {
 				t.Fatalf("authorize request JSON error: %v", err)
 			}
 			if body["client_id"] != OAuthClientID || body["organization_uuid"] != "team" {

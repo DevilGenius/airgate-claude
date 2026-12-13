@@ -1,7 +1,7 @@
 package gateway
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -44,7 +44,7 @@ func (h *OAuthDevHandler) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	_ = json.MarshalWrite(w, map[string]string{
 		"authorize_url": resp.AuthorizeURL,
 		"state":         resp.State,
 	})
@@ -61,7 +61,7 @@ func (h *OAuthDevHandler) handleCallback(w http.ResponseWriter, r *http.Request)
 		CallbackURL string `json:"callback_url"`
 		ProxyURL    string `json:"proxy_url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+	if err := json.UnmarshalRead(r.Body, &raw); err != nil {
 		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
 		return
 	}
@@ -104,7 +104,7 @@ func (h *OAuthDevHandler) handleCallback(w http.ResponseWriter, r *http.Request)
 	id := h.Store.Create(account).ID
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	_ = json.MarshalWrite(w, map[string]any{
 		"id":           id,
 		"credentials":  account.Credentials,
 		"account_name": account.Name,
@@ -122,7 +122,7 @@ func (h *OAuthDevHandler) handleRefresh(w http.ResponseWriter, r *http.Request) 
 		RefreshToken string `json:"refresh_token"`
 		ProxyURL     string `json:"proxy_url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || raw.RefreshToken == "" {
+	if err := json.UnmarshalRead(r.Body, &raw); err != nil || raw.RefreshToken == "" {
 		http.Error(w, `{"error":"missing refresh_token"}`, http.StatusBadRequest)
 		return
 	}
@@ -136,7 +136,7 @@ func (h *OAuthDevHandler) handleRefresh(w http.ResponseWriter, r *http.Request) 
 	expiresAt := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339)
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	_ = json.MarshalWrite(w, map[string]string{
 		"access_token":  tokenResp.AccessToken,
 		"refresh_token": tokenResp.RefreshToken,
 		"expires_at":    expiresAt,
@@ -155,7 +155,7 @@ func (h *OAuthDevHandler) handleCookieAuth(w http.ResponseWriter, r *http.Reques
 		ProxyURL   string `json:"proxy_url"`
 		Scope      string `json:"scope"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || raw.SessionKey == "" {
+	if err := json.UnmarshalRead(r.Body, &raw); err != nil || raw.SessionKey == "" {
 		http.Error(w, `{"error":"missing session_key"}`, http.StatusBadRequest)
 		return
 	}
@@ -185,7 +185,7 @@ func (h *OAuthDevHandler) handleCookieAuth(w http.ResponseWriter, r *http.Reques
 	id := h.Store.Create(account).ID
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	_ = json.MarshalWrite(w, map[string]any{
 		"id":           id,
 		"account_type": accountType,
 		"credentials":  account.Credentials,
@@ -205,7 +205,7 @@ func (h *OAuthDevHandler) handleBatchCookieAuth(w http.ResponseWriter, r *http.R
 		ProxyURL    string   `json:"proxy_url"`
 		Scope       string   `json:"scope"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || len(raw.SessionKeys) == 0 {
+	if err := json.UnmarshalRead(r.Body, &raw); err != nil || len(raw.SessionKeys) == 0 {
 		http.Error(w, `{"error":"missing session_keys"}`, http.StatusBadRequest)
 		return
 	}
@@ -237,7 +237,7 @@ func (h *OAuthDevHandler) handleBatchCookieAuth(w http.ResponseWriter, r *http.R
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	_ = json.MarshalWrite(w, map[string]any{"results": results})
 }
 
 // handleUsage 处理 GET /api/accounts/usage/{id}，查询账号用量
@@ -279,5 +279,5 @@ func (h *OAuthDevHandler) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(usageResp)
+	_ = json.MarshalWrite(w, usageResp)
 }

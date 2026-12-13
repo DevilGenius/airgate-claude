@@ -3,7 +3,8 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"maps"
@@ -48,7 +49,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	}
 	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
 	defer cancel()
-	var body map[string]json.RawMessage
+	var body map[string]jsontext.Value
 	if len(req.Input.Native.Body) > 16<<20 || json.Unmarshal(req.Input.Native.Body, &body) != nil || body == nil {
 		return nativeMessagesFailure(execution.NotSent, execution.InvalidRequest, "invalid native request"), nil
 	}
@@ -220,8 +221,8 @@ type messagesUsage struct {
 
 func (u *messagesUsage) observe(data []byte) (string, error) {
 	var event struct {
-		Type    string          `json:"type"`
-		Message json.RawMessage `json:"message"`
+		Type    string         `json:"type"`
+		Message jsontext.Value `json:"message"`
 		Usage   *struct {
 			Input    *int64 `json:"input_tokens"`
 			Output   *int64 `json:"output_tokens"`

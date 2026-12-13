@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"log/slog"
 	"net/http"
@@ -61,7 +61,7 @@ func TestNativeMessagesAPIKeyAndOAuthSingleSend(t *testing.T) {
 				t.Error("missing OAuth token")
 			}
 			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.UnmarshalRead(r.Body, &body)
 			if body["model"] != "mapped" {
 				t.Error(body)
 			}

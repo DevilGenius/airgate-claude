@@ -1,7 +1,8 @@
 package gateway
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -29,7 +30,7 @@ func sanitizeBody(body []byte) []byte {
 	}
 
 	changed := false
-	newMessages := make([]json.RawMessage, 0, len(msgs.Array()))
+	newMessages := make([]jsontext.Value, 0, len(msgs.Array()))
 
 	for _, msg := range msgs.Array() {
 		content := msg.Get("content")
@@ -40,11 +41,11 @@ func sanitizeBody(body []byte) []byte {
 				changed = true
 				continue
 			}
-			newMessages = append(newMessages, json.RawMessage(msg.Raw))
+			newMessages = append(newMessages, jsontext.Value(msg.Raw))
 			continue
 		}
 		if !content.IsArray() {
-			newMessages = append(newMessages, json.RawMessage(msg.Raw))
+			newMessages = append(newMessages, jsontext.Value(msg.Raw))
 			continue
 		}
 
@@ -60,13 +61,13 @@ func sanitizeBody(body []byte) []byte {
 			changed = true
 			newRaw, err := sjson.SetRawBytes([]byte(msg.Raw), "content", rawJSONArray(filtered))
 			if err != nil {
-				newMessages = append(newMessages, json.RawMessage(msg.Raw))
+				newMessages = append(newMessages, jsontext.Value(msg.Raw))
 				continue
 			}
-			newMessages = append(newMessages, json.RawMessage(newRaw))
+			newMessages = append(newMessages, jsontext.Value(newRaw))
 			continue
 		}
-		newMessages = append(newMessages, json.RawMessage(msg.Raw))
+		newMessages = append(newMessages, jsontext.Value(msg.Raw))
 	}
 
 	if !changed {
@@ -87,8 +88,8 @@ func sanitizeBody(body []byte) []byte {
 //	其它块                           → 保留
 //
 // 对 thinking 的保留策略保留真实官方 CLI 行为：assistant 末位可以有 thinking。
-func filterContentBlocks(blocks []gjson.Result, role string) []json.RawMessage {
-	out := make([]json.RawMessage, 0, len(blocks))
+func filterContentBlocks(blocks []gjson.Result, role string) []jsontext.Value {
+	out := make([]jsontext.Value, 0, len(blocks))
 	for i, b := range blocks {
 		t := b.Get("type").String()
 
@@ -111,13 +112,13 @@ func filterContentBlocks(blocks []gjson.Result, role string) []json.RawMessage {
 			}
 		}
 
-		out = append(out, json.RawMessage(b.Raw))
+		out = append(out, jsontext.Value(b.Raw))
 	}
 	return out
 }
 
-// rawJSONArray 把 []json.RawMessage 拼回 JSON 数组字节（sjson.SetRawBytes 需要完整值）
-func rawJSONArray(items []json.RawMessage) []byte {
+// rawJSONArray 把 []jsontext.Value 拼回 JSON 数组字节（sjson.SetRawBytes 需要完整值）
+func rawJSONArray(items []jsontext.Value) []byte {
 	buf, _ := json.Marshal(items)
 	return buf
 }

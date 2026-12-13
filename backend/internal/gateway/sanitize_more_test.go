@@ -1,7 +1,8 @@
 package gateway
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 )
 
@@ -25,8 +26,8 @@ func TestSanitizeBodyDropsEmptyStringMessagesAndEmptyArrays(t *testing.T) {
 
 	var parsed struct {
 		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
+			Role    string         `json:"role"`
+			Content jsontext.Value `json:"content"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {

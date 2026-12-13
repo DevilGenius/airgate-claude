@@ -3,7 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -530,7 +530,7 @@ func (g *AnthropicGateway) fetchUsage(ctx context.Context, accountID int64, acce
 	}
 
 	var usageResp UsageResponse
-	if err := json.NewDecoder(resp.Body).Decode(&usageResp); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &usageResp); err != nil {
 		return nil, fmt.Errorf("解析 usage 响应失败: %w", err)
 	}
 	return &usageResp, nil

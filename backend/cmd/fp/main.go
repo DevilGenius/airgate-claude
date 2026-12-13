@@ -23,7 +23,8 @@ package main
 import (
 	"crypto/md5"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"fmt"
 	"os"
@@ -95,7 +96,7 @@ func runCapture(args []string) {
 	}
 
 	snap := snapshotFromSpec()
-	buf, err := json.MarshalIndent(snap, "", "  ")
+	buf, err := json.Marshal(snap, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "marshal: %v\n", err)
 		os.Exit(1)

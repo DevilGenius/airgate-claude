@@ -6,7 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"net/http"
@@ -244,8 +244,8 @@ type TokenResponse struct {
 	ExpiresIn    int64        `json:"expires_in"`
 	RefreshToken string       `json:"refresh_token,omitempty"`
 	Scope        string       `json:"scope,omitempty"`
-	Organization *OrgInfo     `json:"organization,omitempty"`
-	Account      *AccountInfo `json:"account,omitempty"`
+	Organization *OrgInfo     `json:"organization,omitzero"`
+	Account      *AccountInfo `json:"account,omitzero"`
 }
 
 // OrgInfo 组织信息
@@ -469,7 +469,7 @@ func (g *AnthropicGateway) exchangeCodeForToken(ctx context.Context, client *htt
 	}
 
 	var tokenResp TokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &tokenResp); err != nil {
 		return nil, fmt.Errorf("解析 token 响应失败: %w", err)
 	}
 	return &tokenResp, nil
@@ -518,7 +518,7 @@ func (g *AnthropicGateway) refreshToken(ctx context.Context, accountID int64, re
 	}
 
 	var tokenResp TokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &tokenResp); err != nil {
 		return nil, fmt.Errorf("解析 token 响应失败: %w", err)
 	}
 	return &tokenResp, nil
