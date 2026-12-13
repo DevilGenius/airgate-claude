@@ -133,7 +133,7 @@ func TestSetAnthropicAuthHeadersDefaultsAndOAuth(t *testing.T) {
 
 	t.Run("oauth haiku uses haiku beta", func(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPost, "https://example.test", nil)
-		account := &sdk.Account{Type: "session_key", Credentials: map[string]string{"access_token": "tok"}}
+		account := &sdk.Account{Type: "oauth", Credentials: map[string]string{"access_token": "tok"}}
 
 		setAnthropicAuthHeaders(req, account, http.Header{}, "claude-haiku-4-5")
 

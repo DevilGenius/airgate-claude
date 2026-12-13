@@ -188,7 +188,7 @@ func TestRefreshTokenWrappers(t *testing.T) {
 	}
 }
 
-func TestTokenManagerRefreshAndSessionExchangeSuccess(t *testing.T) {
+func TestTokenManagerRefreshSuccess(t *testing.T) {
 	server := newOAuthFixtureServer(t)
 	defer server.Close()
 	withOAuthEndpoints(t, server.URL, server.URL+"/oauth/token")
@@ -207,14 +207,5 @@ func TestTokenManagerRefreshAndSessionExchangeSuccess(t *testing.T) {
 	}
 	if updated["access_token"] != "access-from-refresh" || expired.Credentials["refresh_token"] != "refresh-next" {
 		t.Fatalf("refresh update = %#v account=%#v", updated, expired.Credentials)
-	}
-
-	sessionAccount := &sdk.Account{ID: 51, Type: "session_key", Credentials: map[string]string{"session_key": "session-key"}}
-	updated, err = m.ensureValidToken(context.Background(), sessionAccount)
-	if err != nil {
-		t.Fatalf("ensureValidToken session exchange returned error: %v", err)
-	}
-	if updated["access_token"] != "access-from-code" || sessionAccount.Credentials["refresh_token"] != "refresh-from-code" {
-		t.Fatalf("session exchange update = %#v account=%#v", updated, sessionAccount.Credentials)
 	}
 }

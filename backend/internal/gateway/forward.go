@@ -32,25 +32,30 @@ const (
 // 转发入口
 // ──────────────────────────────────────────────────────
 
+// supportedAccountType is shared by native execution and HTTP forwarding.
+type providerRequest struct {
+	Account *sdk.Account
+	Headers http.Header
+	Model   string
+	Body    []byte
+	Stream  bool
+	Writer  http.ResponseWriter
+}
+
+func supportedAccountType(kind string) bool {
+	return kind == "apikey" || kind == "oauth"
+}
+
 // forwardHTTP 根据请求路径和账号类型分发。
-func (g *AnthropicGateway) forwardHTTP(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+func (g *AnthropicGateway) forwardHTTP(ctx context.Context, req *providerRequest) (sdk.ForwardOutcome, error) {
 	logger := sdk.LoggerFromContext(ctx)
 	path := resolveRequestPath(req)
 
 	if path == "/v1/models" {
 		return g.handleModelsRequest(req), nil
 	}
-	if path == "/v1/messages/count_tokens" {
-		return g.forwardCountTokens(ctx, req)
-	}
-
 	account := req.Account
-	switch account.Type {
-	case "apikey":
-		return g.forwardAPIKey(ctx, req, path)
-	case "oauth", "session_key":
-		return g.forwardOAuth(ctx, req, path)
-	default:
+	if !supportedAccountType(account.Type) {
 		reason := fmt.Sprintf("未知的账号类型: %s", account.Type)
 		logger.Warn("forward_dispatch_failed",
 			sdk.LogFieldAccountID, account.ID,
@@ -59,6 +64,13 @@ func (g *AnthropicGateway) forwardHTTP(ctx context.Context, req *sdk.ForwardRequ
 		)
 		return accountDeadOutcome(reason), fmt.Errorf("%s", reason)
 	}
+	if path == "/v1/messages/count_tokens" {
+		return g.forwardCountTokens(ctx, req)
+	}
+	if account.Type == "apikey" {
+		return g.forwardAPIKey(ctx, req, path)
+	}
+	return g.forwardOAuth(ctx, req, path)
 }
 
 // redactURL 去掉 query string，仅保留 host+path（避免 ?beta=true 之类敏感参数）
@@ -78,7 +90,7 @@ func redactURL(rawURL string) string {
 // API Key 模式：直接转发到上游
 // ──────────────────────────────────────────────────────
 
-func (g *AnthropicGateway) forwardAPIKey(ctx context.Context, req *sdk.ForwardRequest, path string) (sdk.ForwardOutcome, error) {
+func (g *AnthropicGateway) forwardAPIKey(ctx context.Context, req *providerRequest, path string) (sdk.ForwardOutcome, error) {
 	start := time.Now()
 	account := req.Account
 	logger := sdk.LoggerFromContext(ctx)
@@ -155,7 +167,7 @@ func (g *AnthropicGateway) forwardAPIKey(ctx context.Context, req *sdk.ForwardRe
 // OAuth 模式：使用 OAuth token 转发
 // ──────────────────────────────────────────────────────
 
-func (g *AnthropicGateway) forwardOAuth(ctx context.Context, req *sdk.ForwardRequest, path string) (sdk.ForwardOutcome, error) {
+func (g *AnthropicGateway) forwardOAuth(ctx context.Context, req *providerRequest, path string) (sdk.ForwardOutcome, error) {
 	start := time.Now()
 	account := req.Account
 	logger := sdk.LoggerFromContext(ctx)
@@ -294,7 +306,7 @@ func (g *AnthropicGateway) forwardOAuth(ctx context.Context, req *sdk.ForwardReq
 // /v1/models 处理
 // ──────────────────────────────────────────────────────
 
-func (g *AnthropicGateway) handleModelsRequest(req *sdk.ForwardRequest) sdk.ForwardOutcome {
+func (g *AnthropicGateway) handleModelsRequest(req *providerRequest) sdk.ForwardOutcome {
 	body := buildModelsResponse()
 	if req.Writer != nil {
 		req.Writer.Header().Set("Content-Type", "application/json")
@@ -310,7 +322,7 @@ func (g *AnthropicGateway) handleModelsRequest(req *sdk.ForwardRequest) sdk.Forw
 // ──────────────────────────────────────────────────────
 
 // resolveRequestPath 从请求头中提取原始路径
-func resolveRequestPath(req *sdk.ForwardRequest) string {
+func resolveRequestPath(req *providerRequest) string {
 	// Core 透传请求时可能在 X-Original-Path 头中保留原始路径
 	if path := req.Headers.Get("X-Original-Path"); path != "" {
 		return path

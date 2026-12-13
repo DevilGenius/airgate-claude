@@ -35,7 +35,6 @@ func (g *AnthropicGateway) Describe(context.Context) (execution.Description, err
 	return execution.Description{ContractVersion: execution.ContractVersion, Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}},
 		{ID: "oauth", AccountType: "oauth", Interfaces: []execution.Endpoint{endpoint}},
-		{ID: "session_key", AccountType: "session_key", Interfaces: []execution.Endpoint{endpoint}},
 	}, MeterSchemes: []metering.Scheme{generation.TokenMeter("messages")}}, nil
 }
 
@@ -44,7 +43,7 @@ func nativeMessagesFailure(evidence execution.Evidence, class execution.FailureC
 }
 
 func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, sink execution.Sink) (execution.Result, error) {
-	if req.Account.Platform != "claude" || (req.Account.Type != "apikey" && req.Account.Type != "oauth" && req.Account.Type != "session_key") || req.Protocol != "messages" || req.Operation != "generate" || req.Transport != "http" || req.Input.Native == nil || req.Input.Semantic != nil || req.Continuation != nil || sink == nil || req.Model == "" || req.Deadline.IsZero() {
+	if req.Account.Platform != "claude" || !supportedAccountType(req.Account.Type) || req.Protocol != "messages" || req.Operation != "generate" || req.Transport != "http" || req.Input.Native == nil || req.Input.Semantic != nil || req.Continuation != nil || sink == nil || req.Model == "" || req.Deadline.IsZero() {
 		return nativeMessagesFailure(execution.NotSent, execution.Unsupported, "native Messages interface required"), nil
 	}
 	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
@@ -238,7 +237,7 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 		return "", err
 	}
 	if event.Type == "error" {
-		return "", errors.New("Messages generation failed")
+		return "", errors.New("messages generation failed")
 	}
 	if len(event.Message) > 0 {
 		if event.Type != "message_start" {

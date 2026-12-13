@@ -16,7 +16,6 @@ function readAccount(context: AccountSurfaceProps['context']): AccountLike {
 function typeLabel(type?: string) {
   if (type === 'oauth') return 'OAuth';
   if (type === 'apikey') return 'API Key';
-  if (type === 'session_key') return 'Session Key';
   return type || '';
 }
 
@@ -32,11 +31,7 @@ export function AccountIdentity({ accountType, context }: AccountSurfaceProps) {
   const account = readAccount(context);
   const credentials = (context?.credentials as Record<string, string> | undefined) ?? account.credentials ?? {};
   const type = account.type || accountType;
-  const mode = credentials.session_key
-    ? '会话'
-    : credentials.access_token
-      ? '令牌'
-      : '';
+  const mode = credentials.access_token ? '令牌' : '';
   const expiresAt = credentials.expires_at;
 
   return (

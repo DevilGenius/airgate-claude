@@ -124,7 +124,7 @@ describe('Claude AccountForm', () => {
 
   it('keeps session-key credentials editable across panel toggles', async () => {
     const user = userEvent.setup();
-    render(<Harness mode="edit" accountType="session_key" credentials={{ session_key: 'session' }} />);
+    render(<Harness mode="edit" accountType="oauth" credentials={{ session_key: 'session' }} />);
     expect(screen.queryByText('订阅')).not.toBeInTheDocument();
     const panel = screen.getByRole('button', { name: /账号凭证 Session Key/ });
     await user.click(panel);

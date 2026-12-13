@@ -222,7 +222,7 @@ func setAnthropicAuthHeaders(req *http.Request, account *sdk.Account, clientHead
 		req.Header.Set("X-Stainless-Retry-Count", pickRetryCount())
 		setRawHeader(req.Header, "Accept", "application/json")
 
-	case "oauth", "session_key":
+	case "oauth":
 		token := account.Credentials["access_token"]
 		setRawHeader(req.Header, "authorization", "Bearer "+token)
 

@@ -13,13 +13,13 @@ import (
 )
 
 func TestResolveRequestPathAndBaseURL(t *testing.T) {
-	if got := resolveRequestPath(&sdk.ForwardRequest{Headers: http.Header{"X-Original-Path": []string{"/v1/messages/count_tokens"}}}); got != "/v1/messages/count_tokens" {
+	if got := resolveRequestPath(&providerRequest{Headers: http.Header{"X-Original-Path": []string{"/v1/messages/count_tokens"}}}); got != "/v1/messages/count_tokens" {
 		t.Fatalf("path from header = %q", got)
 	}
-	if got := resolveRequestPath(&sdk.ForwardRequest{Headers: http.Header{}, Body: []byte(`{}`)}); got != "/v1/messages" {
+	if got := resolveRequestPath(&providerRequest{Headers: http.Header{}, Body: []byte(`{}`)}); got != "/v1/messages" {
 		t.Fatalf("path from body = %q", got)
 	}
-	if got := resolveRequestPath(&sdk.ForwardRequest{Headers: http.Header{}}); got != "/v1/models" {
+	if got := resolveRequestPath(&providerRequest{Headers: http.Header{}}); got != "/v1/models" {
 		t.Fatalf("path fallback = %q", got)
 	}
 
@@ -143,7 +143,7 @@ func TestAppendToolsEphemeralCache(t *testing.T) {
 func TestHandleModelsRequest(t *testing.T) {
 	g := &AnthropicGateway{}
 	rec := httptest.NewRecorder()
-	outcome := g.handleModelsRequest(&sdk.ForwardRequest{Writer: rec})
+	outcome := g.handleModelsRequest(&providerRequest{Writer: rec})
 
 	if outcome.Kind != sdk.OutcomeSuccess || outcome.Upstream.StatusCode != http.StatusOK {
 		t.Fatalf("outcome = %#v", outcome)

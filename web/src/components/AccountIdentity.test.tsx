@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { AccountIdentity } from './AccountIdentity';
 
 describe('Claude authentication icons', () => {
-  it('retains session mode and expiry in the native tooltip', () => {
-    render(<AccountIdentity accountType="session_key" context={{ credentials: { session_key: 'test', expires_at: '2030-01-01' } }} />);
-    const icon = screen.getByRole('img', { name: 'Session Key · 会话 · 过期时间：2030-01-01' });
-    expect(icon).toHaveAttribute('title', 'Session Key · 会话 · 过期时间：2030-01-01');
+  it('shows OAuth expiry without treating its authorization source as an account type', () => {
+    render(<AccountIdentity accountType="oauth" context={{ credentials: { session_key: 'test', expires_at: '2030-01-01' } }} />);
+    const icon = screen.getByRole('img', { name: 'OAuth · 过期时间：2030-01-01' });
+    expect(icon).toHaveAttribute('title', 'OAuth · 过期时间：2030-01-01');
     expect(screen.queryByText('Session Key')).not.toBeInTheDocument();
   });
 

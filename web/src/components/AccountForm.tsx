@@ -181,24 +181,14 @@ const selectOptionActiveStyle: React.CSSProperties = {
 /** UI 分类：Claude Code（OAuth 系列）或 Claude Console（API Key） */
 type UICategory = 'claude_code' | 'claude_console';
 
-/** 后端账号类型 */
-type AccountType = 'apikey' | 'oauth' | 'session_key';
-
 /** Claude Code 内部的获取方式 */
 type AcquireMethod = 'session_key' | 'browser_oauth';
 type SelectOption = { value: string; label: string };
 
 function detectCategory(accountType?: string, credentials?: Record<string, string>): UICategory {
   if (accountType === 'apikey') return 'claude_console';
-  if (accountType === 'oauth' || accountType === 'session_key') return 'claude_code';
-  if (credentials?.api_key) return 'claude_console';
-  if (credentials?.session_key || credentials?.access_token) return 'claude_code';
-  return 'claude_code';
-}
-
-function detectAcquireMethod(accountType?: string, credentials?: Record<string, string>): AcquireMethod {
-  if (accountType === 'session_key' || credentials?.session_key) return 'session_key';
-  return 'session_key'; // 默认 session_key，最常用
+  if (accountType === 'oauth') return 'claude_code';
+  return credentials?.api_key ? 'claude_console' : 'claude_code';
 }
 
 function parseSessionKeys(text: string): string[] {
@@ -319,9 +309,7 @@ export function AccountForm({
   const fieldStyle = editing ? editInputStyle : inputStyle;
   const [localCategory, setCategory] = useState<UICategory>(() => detectCategory(propType, credentials));
   const category = editing ? detectCategory(propType, credentials) : localCategory;
-  const [acquireMethod, setAcquireMethod] = useState<AcquireMethod>(
-    detectAcquireMethod(propType, credentials),
-  );
+  const [acquireMethod, setAcquireMethod] = useState<AcquireMethod>('session_key');
 
   // 单个 / 批量 模式
   const [sessionKeyMode, setSessionKeyMode] = useState<'single' | 'batch'>('single');
@@ -397,15 +385,6 @@ export function AccountForm({
     [credentials, onChange],
   );
 
-  // 根据 category + method 推导后端 account type
-  const resolveAccountType = useCallback(
-    (cat: UICategory, _method: AcquireMethod): AccountType => {
-      if (cat === 'claude_console') return 'apikey';
-      return 'oauth'; // Session Key 换取后也是 OAuth 类型
-    },
-    [],
-  );
-
   // 切换大类
   const handleCategoryChange = useCallback(
     (cat: UICategory) => {
@@ -419,12 +398,11 @@ export function AccountForm({
         onAccountTypeChange?.('apikey');
         onChange({ api_key: '', base_url: '' });
       } else {
-        const type = resolveAccountType(cat, acquireMethod);
-        onAccountTypeChange?.(type);
+        onAccountTypeChange?.('oauth');
         onChange({ session_key: '', access_token: '', refresh_token: '', expires_at: '', base_url: '' });
       }
     },
-    [onChange, onAccountTypeChange, resolveAccountType, acquireMethod, resetBatchState],
+    [onChange, onAccountTypeChange, resetBatchState],
   );
 
   // 切换获取方式
@@ -436,9 +414,8 @@ export function AccountForm({
       setOauthStatus(null);
       resetBatchState();
       setSessionKeyMode('single');
-      if (!editing) onAccountTypeChange?.(resolveAccountType('claude_code', method));
     },
-    [editing, onAccountTypeChange, resolveAccountType, resetBatchState],
+    [resetBatchState],
   );
 
   // 切换 Session Key 单个/批量
@@ -562,7 +539,7 @@ export function AccountForm({
               onClick={() => handleCategoryChange(type)}
             >
               <span style={{ ...accountTypeTitleStyle, display: 'block' }}>{consoleAccount ? 'Claude Console' : 'Claude Code'}</span>
-              <span style={{ ...accountTypeDescStyle, display: 'block' }}>{consoleAccount ? 'API Key' : 'OAuth / Session Key'}</span>
+              <span style={{ ...accountTypeDescStyle, display: 'block' }}>{consoleAccount ? 'API Key' : 'OAuth'}</span>
             </button>
           );
         })}

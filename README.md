@@ -15,15 +15,15 @@ AirGate Anthropic 是 [airgate-core](https://github.com/DevilGenius/airgate-core
 
 ## 核心特性
 
-- **四种账号类型** — `apikey`（标准 API Key）、`oauth`（完整 scope 浏览器授权）、`setup_token`（仅推理 scope，1 年有效期）、`session_key`（claude.ai Cookie 自动换取 OAuth Token）
+- **两种账号类型** — `apikey`（标准 API Key）和 `oauth`（已完成授权的 OAuth 令牌），路由执行模板分别为 `api_key` 和 `oauth`。
 - **全类型自定义 Base URL** — 所有账号类型均支持自定义 API 地址，适用于反向代理或企业私有部署
 - **进程内 Token 刷新锁** — 基于 sync.Mutex 的 per-account 并发保护，double-check 防止重复刷新，不可重试错误自动分类 + 60 秒冷却窗口
-- **TLS 指纹伪装** — OAuth/session_key 账号使用 uTLS 模拟 Claude CLI 2.x 的 JA3 指纹，API Key 账号使用标准 TLS
+- **TLS 指纹伪装** — OAuth 账号使用 uTLS 模拟 Claude CLI 2.x 的 JA3 指纹，API Key 账号使用标准 TLS
 - **连接池复用** — 标准 TLS 和 uTLS 指纹各自独立连接池，按 proxyURL 分桶缓存 Transport，避免每次请求创建新连接
-- **精确成本计算** — 插件内按 Anthropic 定价填充标准 Usage 成本字段，Claude 专属维度写入 metadata
+- **用量计量** — 插件返回本次实际消耗的计量项，由 Core 按路由价格结算
 - **流式 Usage 提取** — SSE 流中实时提取 input_tokens、output_tokens、cache_read_input_tokens、reasoning_output_tokens，记录 FirstTokenMs
-- **Console 批量导入** — 支持通过 Session Key 批量一键创建 OAuth/Setup Token 账号
-- **完整前端 Widget** — 四种账号类型的表单面板，OAuth 授权引导、Session Key 一键获取、状态展示
+- **Console 批量导入** — 导入结果统一为 OAuth 账号
+- **完整前端 Widget** — API Key 与 OAuth 表单、授权引导、状态展示
 
 ## 接入位置
 
@@ -39,30 +39,16 @@ AirGate Anthropic 是 [airgate-core](https://github.com/DevilGenius/airgate-core
                   |                                      |
                   |   apikey -----> api.anthropic.com    |
                   |   oauth  -----> api.anthropic.com    |
-                  |   setup_token -> api.anthropic.com   |
-                  |   session_key -> claude.ai (exchange) |
-                  |                  -> api.anthropic.com |
                   +--------------------------------------+
 ```
 
 **请求生命周期**：
 
 ```text
-客户端请求 --> Core 鉴权 --> Core 选账号 --> Plugin.Forward()
-                                                |
-                                     +----------+-----------+
-                                     v                      v
-                              forwardAPIKey()        forwardOAuth()
-                              (标准 TLS)          (uTLS 指纹 + token 刷新)
-                                     |                      |
-                                     v                      v
-                              resolveBaseURL() -----> 上游 API
-                                                        |
-                                                        v
-                                                  ForwardResult
-                                            +-------+--------+
-                                        token 用量      账号状态反馈
-                                        fillCost()     Core 更新账号
+客户端请求 --> Core 鉴权和调度 --> Plugin.Execute() --> Anthropic Messages
+                                    |                      |
+                                    +-- Sink 输出 <--------+
+                                    +-- execution.Result --> Core 计费和账号状态反馈
 ```
 
 ## 路由
@@ -80,18 +66,13 @@ AirGate Anthropic 是 [airgate-core](https://github.com/DevilGenius/airgate-core
 | Key | 标签 | 凭证字段 | 适用场景 |
 |---|---|---|---|
 | `apikey` | API Key | `api_key` + `base_url` | 标准 Anthropic API Key |
-| `oauth` | OAuth 令牌 | `access_token` / `refresh_token` / `expires_at` + `base_url` | 浏览器 PKCE 授权，完整 scope |
-| `setup_token` | Setup Token | `access_token` / `refresh_token` / `expires_at` + `base_url` | 仅 `user:inference` scope，1 年有效期 |
-| `session_key` | Session Key | `session_key`（自动换取 token）+ `base_url` | claude.ai Cookie 自动 OAuth |
+| `oauth` | OAuth 令牌 | `access_token` / `refresh_token` / `expires_at` + `base_url` | 授权来源不影响路由和调度 |
 
 ### OAuth 授权流程
 
 **浏览器 PKCE 流程**：生成授权链接 -> 用户浏览器授权 -> 回调 URL 交换 Token
 
-**Session Key 自动流程**：
-1. `GET claude.ai/api/organizations` — 获取组织 UUID（优先选 team 类型）
-2. `POST claude.ai/v1/oauth/{orgUUID}/authorize` — 获取授权码（PKCE）
-3. `POST platform.claude.com/v1/oauth/token` — 交换 access_token + refresh_token
+`session_key` 仅是授权阶段的可选输入，不是账号类型或执行凭证。请求执行时不进行 Session Key 交换；仅有该字段不能通过凭证校验。
 
 **Setup Token** 与标准 OAuth 的区别：scope 为 `user:inference`，请求时额外传 `expires_in: 31536000`（1 年）。
 
@@ -113,7 +94,7 @@ AirGate Anthropic 是 [airgate-core](https://github.com/DevilGenius/airgate-core
 | `oauth/start` | 生成 OAuth 授权链接（PKCE） |
 | `oauth/exchange` | 交换 code/session_key 获取 token，支持 `scope: "inference"` 创建 Setup Token |
 | `oauth/refresh` | 手动刷新 token |
-| `console/cookie-auth` | Session Key 一键创建 OAuth/Setup Token 账号 |
+| `console/cookie-auth` | 创建 OAuth 账号 |
 | `console/batch-cookie-auth` | 批量 Session Key 导入 |
 | `usage/accounts` | 批量查询账号 5h/7d 用量 |
 
@@ -197,7 +178,7 @@ airgate-claude/
 │   └── internal/gateway/
 │       ├── gateway.go                     # GatewayPlugin 接口实现 + HandleRequest 端点
 │       ├── metadata.go                    # 插件元信息（账号类型、路由、Widget）
-│       ├── forward.go                     # 转发分发：apikey / oauth / session_key / setup_token
+│       ├── forward.go                     # 转发分发：apikey / oauth
 │       ├── stream.go                      # SSE 流式响应透传 + usage 提取
 │       ├── models.go                      # 模型注册表 + LookupModel + fillCost
 │       ├── headers.go                     # 认证头、Beta Header、Claude Code 伪装头
@@ -209,7 +190,7 @@ airgate-claude/
 │       ├── tlsfingerprint.go              # uTLS JA3 指纹配置（模拟 Claude CLI 2.x）
 │       └── assets.go                      # WebAssetsProvider，embed webdist
 ├── web/                                   # 前端（账号表单 Widget）
-│   └── src/components/AccountForm.tsx     # 四种账号类型表单 + OAuth 引导面板
+│   └── src/components/AccountForm.tsx     # API Key / OAuth 表单 + OAuth 引导面板
 ├── plugin.yaml                            # genmanifest 自动生成
 └── README.md
 ```

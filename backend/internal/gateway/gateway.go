@@ -107,27 +107,6 @@ func (g *AnthropicGateway) Routes() []sdk.RouteDefinition {
 	return PluginRouteDefinitions()
 }
 
-func (g *AnthropicGateway) Forward(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
-	// 抽取/生成 request_id 并派生请求级 logger，注入 ctx 供下游使用
-	rid := sdk.ExtractOrGenerateRequestID(req.Headers)
-	logger := sdk.LoggerFromContext(ctx).With(sdk.LogFieldRequestID, rid)
-	if logger == nil {
-		logger = g.logger.With(sdk.LogFieldRequestID, rid)
-	}
-	ctx = sdk.WithLogger(ctx, logger)
-	ctx = sdk.WithRequestID(ctx, rid)
-
-	method := http.MethodPost
-	path := resolveRequestPath(req)
-	logger.Debug("plugin_request_received",
-		sdk.LogFieldMethod, method,
-		sdk.LogFieldPath, path,
-		sdk.LogFieldModel, req.Model,
-		"stream", req.Stream,
-	)
-	return g.forwardHTTP(ctx, req)
-}
-
 // HandleWebSocket 不支持 WebSocket
 func (g *AnthropicGateway) HandleWebSocket(_ context.Context, _ sdk.WebSocketConn) (sdk.ForwardOutcome, error) {
 	return sdk.ForwardOutcome{}, sdk.ErrNotSupported
@@ -137,10 +116,8 @@ func (g *AnthropicGateway) HandleWebSocket(_ context.Context, _ sdk.WebSocketCon
 func (g *AnthropicGateway) ValidateAccount(ctx context.Context, credentials map[string]string) error {
 	apiKey := credentials["api_key"]
 	accessToken := credentials["access_token"]
-	sessionKey := credentials["session_key"]
-
-	if apiKey == "" && accessToken == "" && sessionKey == "" {
-		return fmt.Errorf("缺少 api_key、access_token 或 session_key")
+	if apiKey == "" && accessToken == "" {
+		return fmt.Errorf("缺少 api_key 或 access_token")
 	}
 
 	// API Key 模式：调用 /v1/models 验证
@@ -179,7 +156,7 @@ func (g *AnthropicGateway) ValidateAccount(ctx context.Context, credentials map[
 		return nil
 	}
 
-	// OAuth / Session Key 模式：有 access_token 或 session_key 即通过
+	// OAuth 账号必须已经完成授权。
 	return nil
 }
 
@@ -578,7 +555,7 @@ func buildCountTokensHeaders(req *http.Request, account *sdk.Account) {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 		req.Header.Set("x-api-key", apiKey)
 		req.Header.Set("anthropic-beta", APIKeyBetaHeader+","+BetaTokenCounting)
-	case "oauth", "session_key":
+	case "oauth":
 		token := account.Credentials["access_token"]
 		setRawHeader(req.Header, "authorization", "Bearer "+token)
 		setRawHeader(req.Header, "anthropic-beta", CountTokensBetaHeader)
@@ -596,7 +573,7 @@ func buildCountTokensHeaders(req *http.Request, account *sdk.Account) {
 }
 
 // forwardCountTokens 转发 count_tokens 请求。
-func (g *AnthropicGateway) forwardCountTokens(ctx context.Context, req *sdk.ForwardRequest) (sdk.ForwardOutcome, error) {
+func (g *AnthropicGateway) forwardCountTokens(ctx context.Context, req *providerRequest) (sdk.ForwardOutcome, error) {
 	start := time.Now()
 	account := req.Account
 	logger := sdk.LoggerFromContext(ctx)

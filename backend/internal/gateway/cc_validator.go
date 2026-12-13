@@ -14,7 +14,7 @@ import (
 // （原作者再上游是 claude-relay-service）
 //
 // 作用：
-//   在 OAuth / Session Key 账号开启 claude_code_only 后，只有"真正看起来
+//   在 OAuth 账号开启 claude_code_only 后，只有"真正看起来
 //   像官方 Claude Code CLI"的请求才被放行，其余返回 403。用于避免把 OAuth
 //   额度暴露给任意客户端后被 Anthropic 行为模型识别。
 //

@@ -143,7 +143,7 @@ func (p *StandardTransportPool) Close() {
 	p.lastCleanupTime = time.Now()
 }
 
-// FingerprintTransportPool OAuth/session_key 的 uTLS 指纹连接池
+// FingerprintTransportPool OAuth 的 uTLS 指纹连接池
 // 按 (accountID, proxyURL) 分桶：不同账号持有独立 Transport，
 // 互不共享连接 / session ticket / PSK，使得多账号在上游看来是独立 CLI 实例。
 const (
@@ -276,7 +276,7 @@ func (p *FingerprintTransportPool) Close() {
 func getHTTPClient(stdPool *StandardTransportPool, fpPool *FingerprintTransportPool, accountID int64, accountType, proxyURL, tlsProfile string, stream bool) *http.Client {
 	var transport http.RoundTripper
 	switch accountType {
-	case "oauth", "session_key":
+	case "oauth":
 		if fpPool != nil {
 			transport = fpPool.Get(accountID, proxyURL, tlsProfile)
 		} else {

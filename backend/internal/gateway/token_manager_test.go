@@ -86,7 +86,7 @@ func TestAccountRefreshStateAndCredentialUpdate(t *testing.T) {
 	}
 }
 
-func TestEnsureValidTokenEarlyReturnsAndSessionKeyError(t *testing.T) {
+func TestEnsureValidTokenEarlyReturns(t *testing.T) {
 	m := newTokenManager(&AnthropicGateway{logger: testLogger()}, testLogger())
 
 	noRefresh := &sdk.Account{ID: 1, Type: "oauth", Credentials: map[string]string{"access_token": "tok"}}
@@ -102,11 +102,6 @@ func TestEnsureValidTokenEarlyReturnsAndSessionKeyError(t *testing.T) {
 	future := &sdk.Account{ID: 3, Type: "oauth", Credentials: map[string]string{"refresh_token": "rt", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339)}}
 	if updated, err := m.ensureValidToken(context.Background(), future); err != nil || updated != nil {
 		t.Fatalf("future expires updated/error = %#v/%v", updated, err)
-	}
-
-	missingSession := &sdk.Account{ID: 4, Type: "session_key", Credentials: map[string]string{}}
-	if _, err := m.ensureValidToken(context.Background(), missingSession); err == nil || !isAccountTokenRefreshError(err) {
-		t.Fatalf("missing session_key error = %v", err)
 	}
 }
 

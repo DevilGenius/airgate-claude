@@ -48,10 +48,11 @@ func TestGatewayForwardModelsAndUnknownAccount(t *testing.T) {
 	g := newTestGateway(t)
 
 	rec := httptest.NewRecorder()
-	outcome, err := g.Forward(context.Background(), &sdk.ForwardRequest{
+	outcome, err := g.forwardHTTP(context.Background(), &providerRequest{
 		Headers: http.Header{"X-Original-Path": []string{"/v1/models"}},
 		Writer:  rec,
 	})
+
 	if err != nil {
 		t.Fatalf("Forward models returned error: %v", err)
 	}
@@ -59,11 +60,12 @@ func TestGatewayForwardModelsAndUnknownAccount(t *testing.T) {
 		t.Fatalf("models outcome/recorder = %#v/%d", outcome, rec.Code)
 	}
 
-	outcome, err = g.Forward(context.Background(), &sdk.ForwardRequest{
+	outcome, err = g.forwardHTTP(context.Background(), &providerRequest{
 		Account: &sdk.Account{ID: 1, Type: "mystery", Credentials: map[string]string{}},
 		Headers: http.Header{},
 		Body:    []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 	})
+
 	if err == nil {
 		t.Fatalf("Forward unknown account type returned nil error")
 	}

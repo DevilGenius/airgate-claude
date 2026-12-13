@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -178,11 +177,6 @@ func applyCredentialUpdate(account *sdk.Account, updated map[string]string) bool
 // ensureValidToken 检查 token 过期状态，必要时自动刷新
 // 返回更新后的凭证（用于回传 Core 持久化），如果没有刷新则为 nil
 func (m *tokenManager) ensureValidToken(ctx context.Context, account *sdk.Account) (map[string]string, error) {
-	// 对于 session_key 类型且没有 access_token 的情况，需要先做 exchange
-	if account.Type == "session_key" && account.Credentials["access_token"] == "" {
-		return m.ensureSessionKeyExchange(ctx, account)
-	}
-
 	refreshToken := account.Credentials["refresh_token"]
 	if refreshToken == "" {
 		return nil, nil // 没有 refresh_token，无法刷新
@@ -209,75 +203,6 @@ func (m *tokenManager) ensureValidToken(ctx context.Context, account *sdk.Accoun
 	}
 
 	return m.doRefresh(ctx, account)
-}
-
-// ensureSessionKeyExchange 使用 session_key 换取 OAuth token（加锁保护）
-func (m *tokenManager) ensureSessionKeyExchange(ctx context.Context, account *sdk.Account) (map[string]string, error) {
-	logger := sdk.LoggerFromContext(ctx)
-	if logger == nil {
-		logger = m.logger
-	}
-	sessionKey := account.Credentials["session_key"]
-	if sessionKey == "" {
-		err := fmt.Errorf("session key 账号缺少 session_key")
-		logger.Warn("session_key_exchange_failed",
-			sdk.LogFieldAccountID, account.ID,
-			sdk.LogFieldError, err,
-		)
-		return nil, newTokenRefreshError(err, true)
-	}
-
-	state := m.getState(account.ID)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-
-	// Double-check: 另一个 goroutine 可能已经完成了 exchange
-	if updated := state.freshCredentials(tokenRefreshSkew); len(updated) > 0 {
-		if applyCredentialUpdate(account, updated) {
-			return updated, nil
-		}
-		return nil, nil
-	}
-	if account.Credentials["access_token"] != "" {
-		return nil, nil
-	}
-
-	logger.Debug("session_key_exchange_start", sdk.LogFieldAccountID, account.ID)
-
-	exchangeStart := time.Now()
-	tokenResp, err := m.gateway.ExchangeSessionKeyForToken(ctx, sessionKey, account.ProxyURL)
-	if err != nil {
-		logger.Warn("session_key_exchange_failed",
-			sdk.LogFieldAccountID, account.ID,
-			sdk.LogFieldDurationMs, time.Since(exchangeStart).Milliseconds(),
-			sdk.LogFieldError, err,
-		)
-		wrapped := fmt.Errorf("session key 换取 token 失败: %w", err)
-		return nil, newTokenRefreshError(wrapped, isNonRetryableRefreshError(err))
-	}
-
-	expiresAtTime := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second)
-	expiresAt := expiresAtTime.Format(time.RFC3339)
-
-	// 更新内存中的 credentials
-	account.Credentials["access_token"] = tokenResp.AccessToken
-	account.Credentials["refresh_token"] = tokenResp.RefreshToken
-	account.Credentials["expires_at"] = expiresAt
-
-	updated := map[string]string{
-		"access_token":  tokenResp.AccessToken,
-		"refresh_token": tokenResp.RefreshToken,
-		"expires_at":    expiresAt,
-	}
-
-	state.rememberToken(tokenResp.AccessToken, tokenResp.RefreshToken, expiresAtTime, expiresAt)
-
-	logger.Debug("session_key_exchange_completed",
-		sdk.LogFieldAccountID, account.ID,
-		sdk.LogFieldDurationMs, time.Since(exchangeStart).Milliseconds(),
-		"expires_at", expiresAt,
-	)
-	return updated, nil
 }
 
 // doRefresh 执行实际的 token 刷新（加锁 + double-check + 重试）

@@ -50,7 +50,7 @@ type accountSnapshot struct {
 	lastSeenAt  time.Time
 }
 
-// accountRegistry 记录被 forward 路径见到过的 oauth/session_key 账号
+// accountRegistry 记录被 forward 路径见到过的 OAuth 账号
 // sidecar 只对 registry 里的账号发起流量，避免并发冲击所有账号
 type accountRegistry struct {
 	mu              sync.RWMutex
@@ -70,7 +70,7 @@ func (r *accountRegistry) register(account *sdk.Account) {
 	if account == nil {
 		return
 	}
-	if account.Type != "oauth" && account.Type != "session_key" {
+	if account.Type != "oauth" {
 		return
 	}
 	snap := &accountSnapshot{
@@ -326,7 +326,7 @@ func (s *sidecarRunner) runCountTokens(ctx context.Context, job countTokensJob, 
 		ProxyURL:    snap.proxyURL,
 		Credentials: snap.credentials,
 	}
-	fwdReq := &sdk.ForwardRequest{
+	fwdReq := &providerRequest{
 		Account: fakeAccount,
 		Body:    job.body,
 		Writer:  nil, // 不回写

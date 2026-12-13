@@ -22,6 +22,30 @@ func (s *messagesSink) Emit(_ context.Context, output protocol.Output) error {
 	return err
 }
 
+func TestExecutionTemplateAccountTypes(t *testing.T) {
+	g := &AnthropicGateway{}
+	d, err := g.Describe(t.Context())
+	if err != nil || len(d.Templates) != 2 {
+		t.Fatal(d.Templates, err)
+	}
+	want := map[string]string{"api_key": "apikey", "oauth": "oauth"}
+	for _, tpl := range d.Templates {
+		if want[tpl.ID] != tpl.AccountType || tpl.AccountType == "" {
+			t.Fatalf("unexpected template %q for %q", tpl.ID, tpl.AccountType)
+		}
+		delete(want, tpl.ID)
+	}
+	req := execution.Request{
+		Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"},
+		Account:   execution.Account{Platform: "claude", Type: "session_key"},
+		Model:     "model", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{}},
+	}
+	result, err := g.Execute(t.Context(), req, &messagesSink{})
+	if err != nil || result.Evidence != execution.NotSent || result.Failure == nil || result.Failure.Class != execution.Unsupported {
+		t.Fatal(result, err)
+	}
+}
+
 func TestNativeMessagesAPIKeyAndOAuthSingleSend(t *testing.T) {
 	for _, accountType := range []string{"apikey", "oauth"} {
 		calls := 0

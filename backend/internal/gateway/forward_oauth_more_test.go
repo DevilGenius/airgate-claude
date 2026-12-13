@@ -32,7 +32,7 @@ func TestForwardOAuthRefreshesTokenAndReturnsUpdatedCredentials(t *testing.T) {
 		"base_url":      upstream.URL,
 	}}
 
-	outcome, err := g.forwardOAuth(context.Background(), &sdk.ForwardRequest{
+	outcome, err := g.forwardOAuth(context.Background(), &providerRequest{
 		Account: account,
 		Headers: http.Header{},
 		Body:    []byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"hi"}]}`),
@@ -52,7 +52,7 @@ func TestForwardOAuthRefreshesTokenAndReturnsUpdatedCredentials(t *testing.T) {
 func TestForwardOAuthTokenErrorsAndMissingAccessToken(t *testing.T) {
 	g := newTestGateway(t)
 
-	missingAccess := &sdk.ForwardRequest{
+	missingAccess := &providerRequest{
 		Account: &sdk.Account{ID: 62, Type: "oauth", Credentials: map[string]string{}},
 		Headers: http.Header{},
 		Body:    []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
@@ -69,7 +69,7 @@ func TestForwardOAuthTokenErrorsAndMissingAccessToken(t *testing.T) {
 	defer tokenServer.Close()
 	withOAuthEndpoints(t, tokenServer.URL, tokenServer.URL)
 
-	refreshFailure := &sdk.ForwardRequest{
+	refreshFailure := &providerRequest{
 		Account: &sdk.Account{ID: 63, Type: "oauth", Credentials: map[string]string{
 			"access_token":  "expired",
 			"refresh_token": "refresh",
@@ -93,7 +93,7 @@ func TestForwardCountTokensErrors(t *testing.T) {
 		defer server.Close()
 
 		g := newTestGateway(t)
-		outcome, err := g.forwardCountTokens(context.Background(), &sdk.ForwardRequest{
+		outcome, err := g.forwardCountTokens(context.Background(), &providerRequest{
 			Account: &sdk.Account{ID: 64, Type: "apikey", Credentials: map[string]string{"api_key": "bad", "base_url": server.URL}},
 			Body:    []byte(`{}`),
 		})
@@ -104,7 +104,7 @@ func TestForwardCountTokensErrors(t *testing.T) {
 
 	t.Run("bad request URL", func(t *testing.T) {
 		g := newTestGateway(t)
-		outcome, err := g.forwardCountTokens(context.Background(), &sdk.ForwardRequest{
+		outcome, err := g.forwardCountTokens(context.Background(), &providerRequest{
 			Account: &sdk.Account{ID: 65, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": "http://%zz"}},
 			Body:    []byte(`{}`),
 		})

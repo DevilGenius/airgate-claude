@@ -32,7 +32,7 @@ func TestForwardAPIKeySuccessAndError(t *testing.T) {
 
 		g := newTestGateway(t)
 		rec := httptest.NewRecorder()
-		req := &sdk.ForwardRequest{
+		req := &providerRequest{
 			Account: &sdk.Account{ID: 11, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": server.URL}},
 			Headers: http.Header{"X-Original-Path": []string{"/v1/messages"}},
 			Body:    []byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"hi"}]}`),
@@ -64,7 +64,7 @@ func TestForwardAPIKeySuccessAndError(t *testing.T) {
 		defer server.Close()
 
 		g := newTestGateway(t)
-		req := &sdk.ForwardRequest{
+		req := &providerRequest{
 			Account: &sdk.Account{ID: 12, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": server.URL}},
 			Headers: http.Header{},
 			Body:    []byte(`{}`),
@@ -81,7 +81,7 @@ func TestForwardAPIKeySuccessAndError(t *testing.T) {
 
 	t.Run("bad request URL", func(t *testing.T) {
 		g := newTestGateway(t)
-		req := &sdk.ForwardRequest{
+		req := &providerRequest{
 			Account: &sdk.Account{ID: 13, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": "http://%zz"}},
 			Headers: http.Header{},
 			Body:    []byte(`{}`),
@@ -106,7 +106,7 @@ func TestForwardOAuthSuccessAndClaudeCodeOnlyReject(t *testing.T) {
 		defer server.Close()
 
 		g := newTestGateway(t)
-		req := &sdk.ForwardRequest{
+		req := &providerRequest{
 			Account: &sdk.Account{
 				ID:   21,
 				Type: "oauth",
@@ -140,7 +140,7 @@ func TestForwardOAuthSuccessAndClaudeCodeOnlyReject(t *testing.T) {
 
 	t.Run("claude code only reject", func(t *testing.T) {
 		g := newTestGateway(t)
-		req := &sdk.ForwardRequest{
+		req := &providerRequest{
 			Account: &sdk.Account{
 				ID:          22,
 				Type:        "oauth",
@@ -176,7 +176,7 @@ func TestForwardCountTokens(t *testing.T) {
 
 	g := newTestGateway(t)
 	rec := httptest.NewRecorder()
-	outcome, err := g.forwardCountTokens(context.Background(), &sdk.ForwardRequest{
+	outcome, err := g.forwardCountTokens(context.Background(), &providerRequest{
 		Account: &sdk.Account{ID: 31, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": server.URL}},
 		Body:    []byte(`{"model":"claude-opus-4-8"}`),
 		Writer:  rec,
@@ -192,20 +192,22 @@ func TestForwardCountTokens(t *testing.T) {
 func TestForwardHTTPDispatch(t *testing.T) {
 	g := newTestGateway(t)
 
-	outcome, err := g.forwardHTTP(context.Background(), &sdk.ForwardRequest{
+	outcome, err := g.forwardHTTP(context.Background(), &providerRequest{
 		Headers: http.Header{"X-Original-Path": []string{"/v1/models"}},
 	})
 	if err != nil || outcome.Kind != sdk.OutcomeSuccess {
 		t.Fatalf("models dispatch outcome/error = %#v/%v", outcome, err)
 	}
 
-	outcome, err = g.forwardHTTP(context.Background(), &sdk.ForwardRequest{
-		Account: &sdk.Account{ID: 41, Type: "bad", Credentials: map[string]string{}},
-		Headers: http.Header{},
-		Body:    []byte(`{}`),
-	})
-	if err == nil || outcome.Kind != sdk.OutcomeAccountDead {
-		t.Fatalf("unknown dispatch outcome/error = %#v/%v", outcome, err)
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
+		outcome, err = g.forwardHTTP(context.Background(), &providerRequest{
+			Account: &sdk.Account{ID: 41, Type: "session_key", Credentials: map[string]string{"base_url": "http://%zz"}},
+			Headers: http.Header{"X-Original-Path": []string{path}},
+			Body:    []byte(`{}`),
+		})
+		if err == nil || outcome.Kind != sdk.OutcomeAccountDead {
+			t.Fatalf("%s: unsupported account outcome/error = %#v/%v", path, outcome, err)
+		}
 	}
 }
 
@@ -217,8 +219,8 @@ func TestValidateAccount(t *testing.T) {
 	if err := g.ValidateAccount(context.Background(), map[string]string{"access_token": "tok"}); err != nil {
 		t.Fatalf("access token validation should be local: %v", err)
 	}
-	if err := g.ValidateAccount(context.Background(), map[string]string{"session_key": "sk"}); err != nil {
-		t.Fatalf("session key validation should be local: %v", err)
+	if err := g.ValidateAccount(context.Background(), map[string]string{"session_key": "sk"}); err == nil {
+		t.Fatal("session key alone must not validate as an execution credential")
 	}
 
 	tests := []struct {
