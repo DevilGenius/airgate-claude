@@ -33,7 +33,7 @@ func (g *AnthropicGateway) Describe(context.Context) (execution.Description, err
 		HTTPPaths:   generation.HTTPPaths("messages"), MeterScheme: nativeMessagesScheme, MeterVersion: 1,
 		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "strict_tools", "reasoning", "cache_control", "sampling", "image", "search", "web_fetch"}},
 	}
-	return execution.Description{ContractVersion: execution.ContractVersion, Templates: []execution.Template{
+	return execution.Description{Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}},
 		{ID: "oauth", AccountType: "oauth", Interfaces: []execution.Endpoint{endpoint}},
 	}, MeterSchemes: []metering.Scheme{generation.TokenMeter("messages")}}, nil
@@ -138,7 +138,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	start := time.Now()
 	response, err := client.Do(upstream)
 	if err != nil {
-		return nativeMessagesFailure(execution.PossiblyExecuted, execution.Transient, "upstream transport failed"), err
+		return execution.HTTPTransportFailure(err, "upstream transport failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -164,7 +164,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		result.Timing.Observe(start, false)
 		if kind, err := usage.observe(data); err != nil {
 			if kind == "error" {
-				return classifyMessagesFailure(result.WithUpstreamError(data)), err
+				return classifyMessagesFailure(result.WithUpstreamError(data).WithFailurePhase(execution.PhaseResponse)), err
 			}
 			return result, err
 		}
@@ -201,7 +201,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 			kind, err = usage.observe(payload)
 			if err != nil {
 				if kind == "error" {
-					return classifyMessagesFailure(result.WithUpstreamError(payload)), err
+					return classifyMessagesFailure(result.WithUpstreamError(payload).WithFailurePhase(execution.PhaseStream)), err
 				}
 				return result, err
 			}
