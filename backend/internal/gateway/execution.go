@@ -31,7 +31,7 @@ func (g *AnthropicGateway) Describe(context.Context) (execution.Description, err
 		Interface:   protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"},
 		BaseURLRule: execution.BaseURLRule{Default: defaultBaseURL, OptionalSuffix: "/v1"},
 		HTTPPaths:   generation.HTTPPaths("messages"), MeterScheme: nativeMessagesScheme, MeterVersion: 1,
-		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "strict_tools", "reasoning", "cache_control", "sampling", "image"}},
+		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "strict_tools", "reasoning", "cache_control", "sampling", "image", "search", "web_fetch"}},
 	}
 	return execution.Description{ContractVersion: execution.ContractVersion, Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}},
@@ -50,7 +50,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	ctx, cancel := context.WithDeadline(ctx, req.Deadline)
 	defer cancel()
 	var body map[string]jsontext.Value
-	if len(req.Input.Native.Body) > 16<<20 || json.Unmarshal(req.Input.Native.Body, &body) != nil || body == nil {
+	if len(req.Input.Native.Body) > protocol.MaxPayloadBytes || json.Unmarshal(req.Input.Native.Body, &body) != nil || body == nil {
 		return nativeMessagesFailure(execution.NotSent, execution.InvalidRequest, "invalid native request"), nil
 	}
 	var stream bool
@@ -68,8 +68,10 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 			return nativeMessagesFailure(execution.NotSent, execution.InvalidRequest, "invalid tools"), nil
 		}
 		for _, tool := range tools {
-			if tool.Type != "" && tool.Type != "custom" {
-				return nativeMessagesFailure(execution.NotSent, execution.Unsupported, "server tools require separate metering"), nil
+			switch tool.Type {
+			case "", "custom", "web_search", "web_search_20250305", "web_search_20260209", "web_fetch", "web_fetch_20250910", "web_fetch_20260209":
+			default:
+				return nativeMessagesFailure(execution.NotSent, execution.Unsupported, "unmetered server tool"), nil
 			}
 		}
 	}
@@ -94,7 +96,11 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		previous := maps.Clone(account.Credentials)
 		updated, err := g.tokenMgr.ensureValidToken(ctx, account)
 		if err != nil {
-			return nativeMessagesFailure(execution.NotSent, execution.Authentication, "OAuth refresh failed"), nil
+			failure := execution.OAuthFailure("OAuth refresh failed", err)
+			if isAccountTokenRefreshError(err) {
+				failure.Failure.Class, failure.Failure.Scope = execution.AccountDisabled, execution.ScopeAccount
+			}
+			return failure, nil
 		}
 		if len(updated) > 0 {
 			if err := sdk.PersistCredentials(ctx, g.ctx, id, previous, account.Credentials); err != nil {
@@ -136,8 +142,10 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.CopyN(io.Discard, response.Body, 64<<10)
-		failure := execution.HTTPFailure(response.StatusCode, response.Header)
+		failure := classifyMessagesFailure(execution.ReadHTTPFailure(response))
+		if failure.Failure.Class == execution.RateLimited && failure.Failure.RetryAfter == 0 {
+			failure.Failure.RetryAfter = parseRetryDelay(response.Header.Get("Retry-After"))
+		}
 		if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed {
 			failure.Failure.Class = execution.Unsupported
 		}
@@ -146,15 +154,18 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	result := execution.Result{Status: execution.Completed, Evidence: execution.Executed}
 	usage := messagesUsage{}
 	if !stream {
-		data, err := io.ReadAll(io.LimitReader(response.Body, (32<<20)+1))
+		data, err := io.ReadAll(io.LimitReader(response.Body, protocol.MaxPayloadBytes+1))
 		if err != nil {
 			return result, err
 		}
-		if len(data) > 32<<20 {
+		if len(data) > protocol.MaxPayloadBytes {
 			return result, errors.New("response exceeds limit")
 		}
 		result.Timing.Observe(start, false)
-		if _, err := usage.observe(data); err != nil {
+		if kind, err := usage.observe(data); err != nil {
+			if kind == "error" {
+				return classifyMessagesFailure(result.WithUpstreamError(data)), err
+			}
 			return result, err
 		}
 		for _, block := range gjson.GetBytes(data, "content").Array() {
@@ -165,6 +176,9 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		}
 		result.Usage, err = usage.measure()
 		if err != nil {
+			return result, err
+		}
+		if err := sink.Checkpoint(ctx, result.Snapshot(true)); err != nil {
 			return result, err
 		}
 		return result, sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: data}})
@@ -186,6 +200,9 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 			previous := usage
 			kind, err = usage.observe(payload)
 			if err != nil {
+				if kind == "error" {
+					return classifyMessagesFailure(result.WithUpstreamError(payload)), err
+				}
 				return result, err
 			}
 			if kind != "" && kind != "ping" && result.Timing.FirstTokenMs == 0 {
@@ -202,6 +219,11 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 					measurement.Complete = false
 				}
 				result.Usage = measurement
+				if measurement != nil || kind == "message_stop" {
+					if err := sink.Checkpoint(ctx, result.Snapshot(kind == "message_stop")); err != nil {
+						return result, err
+					}
+				}
 			}
 		}
 		if err := sink.Emit(ctx, protocol.Output{Native: &protocol.RawChunk{Data: frame}}); err != nil {
@@ -213,10 +235,37 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	}
 }
 
+func classifyMessagesFailure(result execution.Result) execution.Result {
+	f := result.Failure
+	body := result.UpstreamErrorBody()
+	kind := gjson.GetBytes(body, "error.type").String()
+	if f.HTTPStatus == http.StatusBadRequest || f.HTTPStatus == 0 {
+		msg := strings.ToLower(extractErrorMessage(body))
+		if msg == "" && !gjson.ValidBytes(body) {
+			msg = strings.ToLower(string(body))
+		}
+		switch {
+		case isDisabledAccountText(msg) && (strings.Contains(msg, "account") || strings.Contains(msg, "organization")):
+			f.Class, f.Scope = execution.AccountDisabled, execution.ScopeAccount
+		case kind == "rate_limit_error":
+			f.Class, f.Scope = execution.RateLimited, execution.ScopeModelFamily
+		case kind == "overloaded_error":
+			f.Class, f.Scope = execution.Transient, execution.ScopeModelFamily
+		case kind == "invalid_request_error":
+			f.Class = execution.InvalidRequest
+		case kind == "authentication_error", kind == "permission_error":
+			f.Class = execution.Authentication
+		}
+	}
+	return result
+}
+
 type messagesUsage struct {
-	Input, Output *int64
-	Read, Write   *int64
-	TTL           *int64
+	sawSearch, sawFetch bool
+	Search, Fetch       *int64
+	Input, Output       *int64
+	Read, Write         *int64
+	TTL                 *int64
 }
 
 func (u *messagesUsage) observe(data []byte) (string, error) {
@@ -224,10 +273,14 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 		Type    string         `json:"type"`
 		Message jsontext.Value `json:"message"`
 		Usage   *struct {
-			Input    *int64 `json:"input_tokens"`
-			Output   *int64 `json:"output_tokens"`
-			Read     *int64 `json:"cache_read_input_tokens"`
-			Write    *int64 `json:"cache_creation_input_tokens"`
+			Input  *int64 `json:"input_tokens"`
+			Output *int64 `json:"output_tokens"`
+			Read   *int64 `json:"cache_read_input_tokens"`
+			Write  *int64 `json:"cache_creation_input_tokens"`
+			Tools  *struct {
+				Search *int64 `json:"web_search_requests"`
+				Fetch  *int64 `json:"web_fetch_requests"`
+			} `json:"server_tool_use"`
 			Creation *struct {
 				Short int64 `json:"ephemeral_5m_input_tokens"`
 				Long  int64 `json:"ephemeral_1h_input_tokens"`
@@ -238,7 +291,7 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 		return "", err
 	}
 	if event.Type == "error" {
-		return "", errors.New("messages generation failed")
+		return event.Type, errors.New("messages generation failed")
 	}
 	if len(event.Message) > 0 {
 		if event.Type != "message_start" {
@@ -246,6 +299,26 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 		}
 		if _, err := u.observe(event.Message); err != nil {
 			return "", err
+		}
+	}
+	// Blocks are evidence of execution, not authoritative billable counts.
+	// Missing provider counters must not silently become a free execution.
+	if event.Type == "content_block_start" || event.Type == "message" {
+		observe := func(block gjson.Result) {
+			if block.Get("type").String() != "server_tool_use" {
+				return
+			}
+			switch block.Get("name").String() {
+			case "web_search":
+				u.sawSearch = true
+			case "web_fetch":
+				u.sawFetch = true
+			}
+		}
+		if event.Type == "message" {
+			gjson.GetBytes(data, "content").ForEach(func(_, block gjson.Result) bool { observe(block); return true })
+		} else {
+			observe(gjson.GetBytes(data, "content_block"))
 		}
 	}
 	if v := event.Usage; v != nil {
@@ -260,6 +333,14 @@ func (u *messagesUsage) observe(data []byte) (string, error) {
 		}
 		if v.Write != nil {
 			u.Write = v.Write
+		}
+		if v.Tools != nil {
+			if v.Tools.Search != nil {
+				u.Search = v.Tools.Search
+			}
+			if v.Tools.Fetch != nil {
+				u.Fetch = v.Tools.Fetch
+			}
 		}
 		if v.Creation != nil {
 			if v.Creation.Short < 0 || v.Creation.Long < 0 || (v.Creation.Short > 0 && v.Creation.Long > 0) {
@@ -290,8 +371,39 @@ func (u *messagesUsage) measure() (*metering.Measurement, error) {
 		}
 		dimensions[key] = strconv.FormatInt(*value, 10)
 	}
+	complete := len(dimensions) == len(metering.TokenDimensions()) && (!u.sawSearch || u.Search != nil) && (!u.sawFetch || u.Fetch != nil)
+	for key, count := range map[string]*int64{metering.SearchRequests: u.Search, metering.WebFetchRequests: u.Fetch} {
+		if count == nil {
+			continue
+		}
+		if *count < 0 {
+			return nil, errors.New("negative server tool usage")
+		}
+		if *count > 0 {
+			dimensions[key] = strconv.FormatInt(*count, 10)
+		}
+	}
 	if len(dimensions) == 0 {
 		return nil, nil
 	}
-	return &metering.Measurement{Scheme: nativeMessagesScheme, Version: 1, Complete: len(dimensions) == len(metering.TokenDimensions()), CacheTTLSeconds: u.TTL, Items: []metering.Item{{Dimensions: dimensions}}}, nil
+	return &metering.Measurement{Scheme: nativeMessagesScheme, Version: 1, Complete: complete, CacheTTLSeconds: u.TTL, Items: []metering.Item{{Dimensions: dimensions}}}, nil
+}
+
+func isAnthropicOutputEvent(data, eventType string) bool {
+	switch eventType {
+	case "content_block_start":
+		return gjson.Get(data, "content_block.type").String() == "tool_use"
+	case "content_block_delta":
+		switch gjson.Get(data, "delta.type").String() {
+		case "text_delta":
+			return gjson.Get(data, "delta.text").String() != ""
+		case "thinking_delta":
+			return gjson.Get(data, "delta.thinking").String() != ""
+		case "input_json_delta":
+			return gjson.Get(data, "delta.partial_json").Exists()
+		case "citations_delta", "redacted_thinking_delta":
+			return true
+		}
+	}
+	return false
 }

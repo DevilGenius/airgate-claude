@@ -90,6 +90,45 @@ func TestOAuthDevHandlerCallbackRefreshCookieAndBatch(t *testing.T) {
 	}
 }
 
+func TestPublicRefreshFailureDoesNotExposeOAuthResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		permanent  bool
+	}{
+		{"expired", `{"error":"invalid_grant","error_description":"private-detail","access_token":"private-token"}`, 400, true},
+		{"overload", `{"error":{"message":"private-detail"},"refresh_token":"private-token"}`, 503, false},
+		{"plain text", "private-detail", 502, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			withOAuthEndpoints(t, server.URL, server.URL+"/oauth/token")
+			h, mux := newTestOAuthHandler(t)
+			_, err := h.Gateway.RefreshToken(t.Context(), "test", "")
+			if err == nil || isNonRetryableRefreshError(err) != tc.permanent || strings.Contains(err.Error(), "private") {
+				t.Fatal("unsafe cause or incorrect cooldown classification")
+			}
+			const req = `{"refresh_token":"test"}`
+			status, _, body, err := h.Gateway.HandleRequest(t.Context(), http.MethodPost, "oauth/refresh", "", nil, []byte(req))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/oauth/refresh", strings.NewReader(req)))
+			if err != nil || status != 500 || rec.Code != 500 {
+				t.Fatal(status, rec.Code, err)
+			}
+			for _, data := range [][]byte{body, rec.Body.Bytes()} {
+				var reply map[string]string
+				if json.Unmarshal(data, &reply) != nil || len(reply) != 1 || reply["error"] == "" || strings.Contains(reply["error"], "private") {
+					t.Fatal("expected only a safe public summary")
+				}
+			}
+		})
+	}
+}
+
 func TestOAuthDevHandlerValidationErrors(t *testing.T) {
 	_, mux := newTestOAuthHandler(t)
 	tests := []struct {

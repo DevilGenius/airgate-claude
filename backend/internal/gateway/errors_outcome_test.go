@@ -113,12 +113,6 @@ func TestJSONHelpers(t *testing.T) {
 
 func TestOutcomeHelpers(t *testing.T) {
 	headers := http.Header{"X-Test": []string{"1"}}
-	usage := &sdk.Usage{Model: "claude-opus-4-8"}
-
-	success := successOutcome(201, []byte("ok"), headers, usage)
-	if success.Kind != sdk.OutcomeSuccess || success.Upstream.StatusCode != 201 || success.Usage != usage {
-		t.Fatalf("unexpected success outcome: %#v", success)
-	}
 
 	failure := failureOutcome(429, []byte("limited"), headers, "rate_limit_error", 2*time.Second)
 	if failure.Kind != sdk.OutcomeAccountRateLimited || failure.RetryAfter != 2*time.Second {
@@ -136,15 +130,5 @@ func TestOutcomeHelpers(t *testing.T) {
 	transient := transientOutcome("dial failed")
 	if transient.Kind != sdk.OutcomeUpstreamTransient || transient.Upstream.StatusCode != http.StatusBadGateway {
 		t.Fatalf("unexpected transient outcome: %#v", transient)
-	}
-
-	dead := accountDeadOutcome("missing token")
-	if dead.Kind != sdk.OutcomeAccountDead || dead.Upstream.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unexpected account-dead outcome: %#v", dead)
-	}
-
-	aborted := streamAbortedOutcome(200, "broken pipe", usage)
-	if aborted.Kind != sdk.OutcomeStreamAborted || aborted.Usage != usage || aborted.Reason != "broken pipe" {
-		t.Fatalf("unexpected stream-aborted outcome: %#v", aborted)
 	}
 }

@@ -3,26 +3,14 @@ package gateway
 import (
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"github.com/tidwall/gjson"
 )
 
-func TestResolveRequestPathAndBaseURL(t *testing.T) {
-	if got := resolveRequestPath(&providerRequest{Headers: http.Header{"X-Original-Path": []string{"/v1/messages/count_tokens"}}}); got != "/v1/messages/count_tokens" {
-		t.Fatalf("path from header = %q", got)
-	}
-	if got := resolveRequestPath(&providerRequest{Headers: http.Header{}, Body: []byte(`{}`)}); got != "/v1/messages" {
-		t.Fatalf("path from body = %q", got)
-	}
-	if got := resolveRequestPath(&providerRequest{Headers: http.Header{}}); got != "/v1/models" {
-		t.Fatalf("path fallback = %q", got)
-	}
-
+func TestResolveBaseURL(t *testing.T) {
 	if got := resolveBaseURL(map[string]string{"base_url": " https://example.test/// "}); got != "https://example.test" {
 		t.Fatalf("resolveBaseURL = %q", got)
 	}
@@ -137,42 +125,6 @@ func TestAppendToolsEphemeralCache(t *testing.T) {
 				t.Fatalf("cache_control exists = %v, want %v; body=%s", got, tc.want, out)
 			}
 		})
-	}
-}
-
-func TestHandleModelsRequest(t *testing.T) {
-	g := &AnthropicGateway{}
-	rec := httptest.NewRecorder()
-	outcome := g.handleModelsRequest(&providerRequest{Writer: rec})
-
-	if outcome.Kind != sdk.OutcomeSuccess || outcome.Upstream.StatusCode != http.StatusOK {
-		t.Fatalf("outcome = %#v", outcome)
-	}
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
-		t.Fatalf("recorder code/header = %d/%q", rec.Code, rec.Header().Get("Content-Type"))
-	}
-	if !strings.Contains(rec.Body.String(), defaultModelList[0].ID) {
-		t.Fatalf("models response missing default model: %s", rec.Body.String())
-	}
-}
-
-func TestHandleErrorResponseAndRejectNonCCRequest(t *testing.T) {
-	resp := &http.Response{
-		StatusCode: http.StatusTooManyRequests,
-		Header:     http.Header{"Retry-After": []string{"5"}},
-		Body:       http.NoBody,
-	}
-	outcome := handleErrorResponse(resp, nil, time.Now().Add(-time.Millisecond))
-	if outcome.Kind != sdk.OutcomeAccountRateLimited || outcome.RetryAfter != 5*time.Second {
-		t.Fatalf("error outcome = %#v", outcome)
-	}
-
-	reject := rejectNonCCRequest(nil, "bad user-agent", time.Now())
-	if reject.Kind != sdk.OutcomeClientError || reject.Upstream.StatusCode != http.StatusForbidden {
-		t.Fatalf("reject outcome = %#v", reject)
-	}
-	if !strings.Contains(string(reject.Upstream.Body), "bad user-agent") {
-		t.Fatalf("reject body = %s", reject.Upstream.Body)
 	}
 }
 

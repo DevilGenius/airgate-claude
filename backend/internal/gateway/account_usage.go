@@ -1,6 +1,10 @@
 package gateway
 
-import "time"
+import (
+	"time"
+
+	"github.com/DevilGenius/airgate-sdk/execution"
+)
 
 // quotaInfo 是 Claude 插件私有的账号额度探测结果。
 // 不进入 SDK 通用契约，避免把平台差异固化到 Core。
@@ -27,8 +31,8 @@ type accountUsageInfo struct {
 }
 
 type accountUsageError struct {
-	ID      int64  `json:"id"`
-	Message string `json:"message"`
+	ID      int64                         `json:"id"`
+	Failure *execution.MaintenanceFailure `json:"failure"`
 }
 
 type accountUsageAccountsResponse struct {

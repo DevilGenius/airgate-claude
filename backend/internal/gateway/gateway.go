@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DevilGenius/airgate-sdk/devkit/modelprobe"
+	"github.com/DevilGenius/airgate-sdk/execution"
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 )
 
@@ -174,18 +175,13 @@ func (g *AnthropicGateway) QueryQuota(ctx context.Context, credentials map[strin
 	}
 
 	extra := map[string]string{}
-	if usageResp != nil {
-		extra["five_hour_utilization"] = fmt.Sprintf("%.2f", usageResp.FiveHour.Utilization)
-		extra["seven_day_utilization"] = fmt.Sprintf("%.2f", usageResp.SevenDay.Utilization)
-		extra["seven_day_sonnet_utilization"] = fmt.Sprintf("%.2f", usageResp.SevenDaySonnet.Utilization)
-		if usageResp.FiveHour.ResetsAt != "" {
-			extra["five_hour_resets_at"] = usageResp.FiveHour.ResetsAt
+	for name, window := range map[string]*usagePeriod{"five_hour": usageResp.FiveHour, "seven_day": usageResp.SevenDay, "seven_day_sonnet": usageResp.SevenDaySonnet} {
+		if window == nil {
+			continue
 		}
-		if usageResp.SevenDay.ResetsAt != "" {
-			extra["seven_day_resets_at"] = usageResp.SevenDay.ResetsAt
-		}
-		if usageResp.SevenDaySonnet.ResetsAt != "" {
-			extra["seven_day_sonnet_resets_at"] = usageResp.SevenDaySonnet.ResetsAt
+		extra[name+"_utilization"] = fmt.Sprintf("%.2f", window.Utilization)
+		if window.ResetsAt != "" {
+			extra[name+"_resets_at"] = window.ResetsAt
 		}
 	}
 
@@ -306,7 +302,7 @@ func (g *AnthropicGateway) HandleRequest(ctx context.Context, method, path, _ st
 
 		tokenResp, err := g.RefreshToken(ctx, raw.RefreshToken, raw.ProxyURL)
 		if err != nil {
-			return http.StatusInternalServerError, nil, jsonError(err.Error()), nil
+			return http.StatusInternalServerError, nil, jsonError(publicRefreshError(err)), nil
 		}
 
 		expiresAt := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339)
@@ -340,10 +336,7 @@ func (g *AnthropicGateway) HandleRequest(ctx context.Context, method, path, _ st
 
 			usageResp, err := g.fetchUsage(ctx, a.ID, accessToken, a.Credentials["proxy_url"], a.Credentials["tls_profile"])
 			if err != nil {
-				resp.Errors = append(resp.Errors, accountUsageError{
-					ID:      a.ID,
-					Message: err.Error(),
-				})
+				resp.Errors = append(resp.Errors, accountUsageError{ID: a.ID, Failure: execution.MaintenanceFromError(err)})
 				continue
 			}
 			if usageResp == nil {
@@ -365,14 +358,14 @@ func (g *AnthropicGateway) HandleRequest(ctx context.Context, method, path, _ st
 				info.Windows = append(info.Windows, newAccountUsageWindow(key, label, displayLabel, slot, group, utilization, nil, now))
 			}
 
-			appendUsageWindow("5h", "5h", "5h", "5h", "base", usageResp.FiveHour.Utilization, usageResp.FiveHour.ResetsAt)
-
-			// 7d 窗口（全部模型）
-			appendUsageWindow("7d", "7d", "7d", "7d", "base", usageResp.SevenDay.Utilization, usageResp.SevenDay.ResetsAt)
-
-			// 7d Sonnet 窗口（仅当 API 返回了该窗口数据）
-			if usageResp.SevenDaySonnet.ResetsAt != "" || usageResp.SevenDaySonnet.Utilization > 0 {
-				appendUsageWindow("model:7d:sonnet", "7d Sonnet", "7d", "7d", "model:sonnet", usageResp.SevenDaySonnet.Utilization, usageResp.SevenDaySonnet.ResetsAt)
+			if w := usageResp.FiveHour; w != nil {
+				appendUsageWindow("5h", "5h", "5h", "5h", "base", w.Utilization, w.ResetsAt)
+			}
+			if w := usageResp.SevenDay; w != nil {
+				appendUsageWindow("7d", "7d", "7d", "7d", "base", w.Utilization, w.ResetsAt)
+			}
+			if w := usageResp.SevenDaySonnet; w != nil {
+				appendUsageWindow("model:7d:sonnet", "7d Sonnet", "7d", "7d", "model:sonnet", w.Utilization, w.ResetsAt)
 			}
 
 			resp.Accounts[strconv.FormatInt(a.ID, 10)] = info
@@ -473,6 +466,15 @@ func (g *AnthropicGateway) HandleRequest(ctx context.Context, method, path, _ st
 	}
 }
 
+// Unlike internal maintenance RPCs, oauth/refresh is accessible via the
+// plugin proxy and the dev server. Never serialize the diagnostic envelope.
+func publicRefreshError(err error) string {
+	if isNonRetryableRefreshError(err) {
+		return "OAuth 刷新失败，请重新授权"
+	}
+	return execution.MaintenanceFromError(err).Error()
+}
+
 // ──────────────────────────────────────────────────────
 // Usage API
 // ──────────────────────────────────────────────────────
@@ -481,20 +483,16 @@ const usageAPIURL = "https://api.anthropic.com/api/oauth/usage"
 
 var usageAPIEndpoint = usageAPIURL
 
-// UsageResponse Anthropic API 返回的 usage 结构
+type usagePeriod struct {
+	Utilization float64 `json:"utilization"`
+	ResetsAt    string  `json:"resets_at"`
+}
+
+// UsageResponse distinguishes missing windows from a valid 0% observation.
 type UsageResponse struct {
-	FiveHour struct {
-		Utilization float64 `json:"utilization"`
-		ResetsAt    string  `json:"resets_at"`
-	} `json:"five_hour"`
-	SevenDay struct {
-		Utilization float64 `json:"utilization"`
-		ResetsAt    string  `json:"resets_at"`
-	} `json:"seven_day"`
-	SevenDaySonnet struct {
-		Utilization float64 `json:"utilization"`
-		ResetsAt    string  `json:"resets_at"`
-	} `json:"seven_day_sonnet"`
+	FiveHour       *usagePeriod `json:"five_hour"`
+	SevenDay       *usagePeriod `json:"seven_day"`
+	SevenDaySonnet *usagePeriod `json:"seven_day_sonnet"`
 }
 
 // fetchUsage 从 Anthropic API 获取 OAuth 账号用量
@@ -525,13 +523,32 @@ func (g *AnthropicGateway) fetchUsage(ctx context.Context, accountID int64, acce
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := readLimitedErrorBody(resp.Body)
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return nil, execution.MaintenanceFromResult(execution.ReadHTTPFailure(resp))
 	}
 
-	var usageResp UsageResponse
-	if err := json.UnmarshalRead(resp.Body, &usageResp); err != nil {
-		return nil, fmt.Errorf("解析 usage 响应失败: %w", err)
+	// A reset timestamp alone is not an observation. Decode utilization as
+	// nullable so that {} and null cannot turn into a valid 0% window.
+	type period struct {
+		Utilization *float64 `json:"utilization"`
+		ResetsAt    string   `json:"resets_at"`
+	}
+	var raw struct {
+		FiveHour       period `json:"five_hour"`
+		SevenDay       period `json:"seven_day"`
+		SevenDaySonnet period `json:"seven_day_sonnet"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &raw); err != nil {
+		return nil, fmt.Errorf("解析 usage 响应失败: %w", execution.MaintenanceLocal(execution.MaintenanceInvalidResponse))
+	}
+	observed := func(p period) *usagePeriod {
+		if p.Utilization == nil {
+			return nil
+		}
+		return &usagePeriod{Utilization: *p.Utilization, ResetsAt: p.ResetsAt}
+	}
+	usageResp := UsageResponse{FiveHour: observed(raw.FiveHour), SevenDay: observed(raw.SevenDay), SevenDaySonnet: observed(raw.SevenDaySonnet)}
+	if usageResp.FiveHour == nil && usageResp.SevenDay == nil && usageResp.SevenDaySonnet == nil {
+		return nil, execution.MaintenanceLocal(execution.MaintenanceNoUsage)
 	}
 	return &usageResp, nil
 }

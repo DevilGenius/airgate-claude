@@ -8,13 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
-	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DevilGenius/airgate-sdk/execution"
+	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"github.com/imroc/req/v3"
 )
 
@@ -514,7 +515,13 @@ func (g *AnthropicGateway) refreshToken(ctx context.Context, accountID int64, re
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := readLimitedErrorBody(resp.Body)
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(body), 200))
+		// The cause is logged and retained for cooldown. Keep only the known
+		// classification keyword; the SDK extracts private OAuth diagnostics.
+		cause := fmt.Errorf("HTTP %d", resp.StatusCode)
+		if reason := nonRetryableRefreshReason(string(body)); reason != "" {
+			cause = fmt.Errorf("HTTP %d: %s", resp.StatusCode, reason)
+		}
+		return nil, execution.OAuthRefreshError(resp.StatusCode, body, cause)
 	}
 
 	var tokenResp TokenResponse

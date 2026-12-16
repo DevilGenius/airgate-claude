@@ -129,7 +129,7 @@ func (h *OAuthDevHandler) handleRefresh(w http.ResponseWriter, r *http.Request) 
 
 	tokenResp, err := h.Gateway.RefreshToken(r.Context(), raw.RefreshToken, raw.ProxyURL)
 	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusInternalServerError)
+		http.Error(w, string(jsonError(publicRefreshError(err))), http.StatusInternalServerError)
 		return
 	}
 

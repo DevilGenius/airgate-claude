@@ -3,163 +3,14 @@ package gateway
 import (
 	"context"
 	"encoding/json/v2"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
 	"github.com/tidwall/gjson"
 )
-
-func TestForwardAPIKeySuccessAndError(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		var seenPath, seenKey, seenBeta string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			seenPath = r.URL.String()
-			seenKey = r.Header.Get("x-api-key")
-			seenBeta = r.Header.Get("anthropic-beta")
-			body, _ := io.ReadAll(r.Body)
-			if got := gjson.GetBytes(body, "max_tokens").Int(); got != 4096 {
-				t.Fatalf("max_tokens = %d; body=%s", got, body)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"model":"claude-opus-4-8","usage":{"input_tokens":1,"output_tokens":2}}`))
-		}))
-		defer server.Close()
-
-		g := newTestGateway(t)
-		rec := httptest.NewRecorder()
-		req := &providerRequest{
-			Account: &sdk.Account{ID: 11, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": server.URL}},
-			Headers: http.Header{"X-Original-Path": []string{"/v1/messages"}},
-			Body:    []byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"hi"}]}`),
-			Writer:  rec,
-			Model:   "claude-opus-4-8",
-		}
-
-		outcome, err := g.forwardAPIKey(context.Background(), req, "/v1/messages")
-		if err != nil {
-			t.Fatalf("forwardAPIKey returned error: %v", err)
-		}
-		if outcome.Kind != sdk.OutcomeSuccess || rec.Code != http.StatusOK {
-			t.Fatalf("outcome/recorder = %#v/%d", outcome, rec.Code)
-		}
-		if seenPath != "/v1/messages?beta=true" || seenKey != "sk" || !strings.Contains(seenBeta, BetaClaudeCode) {
-			t.Fatalf("upstream saw path/key/beta = %q/%q/%q", seenPath, seenKey, seenBeta)
-		}
-		if outcome.Usage == nil || outcome.Usage.InputTokens != 1 || outcome.Usage.OutputTokens != 2 {
-			t.Fatalf("usage was not parsed: %#v", outcome.Usage)
-		}
-	})
-
-	t.Run("upstream error", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Retry-After", "3")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"error":{"type":"rate_limit_error","message":"wait"}}`))
-		}))
-		defer server.Close()
-
-		g := newTestGateway(t)
-		req := &providerRequest{
-			Account: &sdk.Account{ID: 12, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": server.URL}},
-			Headers: http.Header{},
-			Body:    []byte(`{}`),
-		}
-
-		outcome, err := g.forwardAPIKey(context.Background(), req, "/v1/messages")
-		if err != nil {
-			t.Fatalf("forwardAPIKey returned plugin error: %v", err)
-		}
-		if outcome.Kind != sdk.OutcomeAccountRateLimited || outcome.RetryAfter != 3*timeSecond {
-			t.Fatalf("upstream error outcome = %#v", outcome)
-		}
-	})
-
-	t.Run("bad request URL", func(t *testing.T) {
-		g := newTestGateway(t)
-		req := &providerRequest{
-			Account: &sdk.Account{ID: 13, Type: "apikey", Credentials: map[string]string{"api_key": "sk", "base_url": "http://%zz"}},
-			Headers: http.Header{},
-			Body:    []byte(`{}`),
-		}
-		outcome, err := g.forwardAPIKey(context.Background(), req, "/v1/messages")
-		if err == nil || outcome.Kind != sdk.OutcomeUpstreamTransient {
-			t.Fatalf("bad URL outcome/error = %#v/%v", outcome, err)
-		}
-	})
-}
-
-func TestForwardOAuthSuccessAndClaudeCodeOnlyReject(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		var upstreamBody []byte
-		var auth string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			auth = r.Header.Get("authorization")
-			upstreamBody, _ = io.ReadAll(r.Body)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"model":"claude-haiku-4-5-20251001","usage":{"input_tokens":4,"output_tokens":5}}`))
-		}))
-		defer server.Close()
-
-		g := newTestGateway(t)
-		req := &providerRequest{
-			Account: &sdk.Account{
-				ID:   21,
-				Type: "oauth",
-				Credentials: map[string]string{
-					"access_token": "tok",
-					"base_url":     server.URL,
-				},
-			},
-			Headers: http.Header{},
-			Body:    []byte(`{"model":"claude-haiku-4-5","messages":[{"role":"user","content":"hi"}],"temperature":1}`),
-			Model:   "claude-haiku-4-5",
-		}
-
-		outcome, err := g.forwardOAuth(context.Background(), req, "/v1/messages")
-		if err != nil {
-			t.Fatalf("forwardOAuth returned error: %v", err)
-		}
-		if outcome.Kind != sdk.OutcomeSuccess || outcome.Usage == nil || outcome.Usage.InputTokens != 4 {
-			t.Fatalf("forwardOAuth outcome = %#v", outcome)
-		}
-		if auth != "Bearer tok" {
-			t.Fatalf("authorization = %q", auth)
-		}
-		if !strings.Contains(gjson.GetBytes(upstreamBody, "system.0.text").String(), "Claude Code") {
-			t.Fatalf("OAuth body was not rewritten: %s", upstreamBody)
-		}
-		if gjson.GetBytes(upstreamBody, "temperature").Exists() {
-			t.Fatalf("temperature was not stripped: %s", upstreamBody)
-		}
-	})
-
-	t.Run("claude code only reject", func(t *testing.T) {
-		g := newTestGateway(t)
-		req := &providerRequest{
-			Account: &sdk.Account{
-				ID:          22,
-				Type:        "oauth",
-				Credentials: map[string]string{"access_token": "tok", "claude_code_only": "true"},
-			},
-			Headers: http.Header{"User-Agent": []string{"python-requests/2.31"}},
-			Body:    []byte(`{}`),
-			Model:   "claude-opus-4-8",
-		}
-
-		outcome, err := g.forwardOAuth(context.Background(), req, "/v1/messages")
-		if err != nil {
-			t.Fatalf("reject should be a client outcome, got error: %v", err)
-		}
-		if outcome.Kind != sdk.OutcomeClientError || outcome.Upstream.StatusCode != http.StatusForbidden {
-			t.Fatalf("reject outcome = %#v", outcome)
-		}
-	})
-}
 
 func TestForwardCountTokens(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -186,28 +37,6 @@ func TestForwardCountTokens(t *testing.T) {
 	}
 	if outcome.Kind != sdk.OutcomeSuccess || outcome.Upstream.StatusCode != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"input_tokens":123}` {
 		t.Fatalf("count tokens outcome/body = %#v/%q", outcome, rec.Body.String())
-	}
-}
-
-func TestForwardHTTPDispatch(t *testing.T) {
-	g := newTestGateway(t)
-
-	outcome, err := g.forwardHTTP(context.Background(), &providerRequest{
-		Headers: http.Header{"X-Original-Path": []string{"/v1/models"}},
-	})
-	if err != nil || outcome.Kind != sdk.OutcomeSuccess {
-		t.Fatalf("models dispatch outcome/error = %#v/%v", outcome, err)
-	}
-
-	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
-		outcome, err = g.forwardHTTP(context.Background(), &providerRequest{
-			Account: &sdk.Account{ID: 41, Type: "session_key", Credentials: map[string]string{"base_url": "http://%zz"}},
-			Headers: http.Header{"X-Original-Path": []string{path}},
-			Body:    []byte(`{}`),
-		})
-		if err == nil || outcome.Kind != sdk.OutcomeAccountDead {
-			t.Fatalf("%s: unsupported account outcome/error = %#v/%v", path, outcome, err)
-		}
 	}
 }
 
@@ -303,5 +132,3 @@ func TestHandleRequestValidationBranches(t *testing.T) {
 		t.Fatalf("oauth/start body = %s", body)
 	}
 }
-
-const timeSecond = time.Second

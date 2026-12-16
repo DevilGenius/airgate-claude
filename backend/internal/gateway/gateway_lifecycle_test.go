@@ -2,8 +2,6 @@ package gateway
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	sdk "github.com/DevilGenius/airgate-sdk/sdkgo"
@@ -41,35 +39,5 @@ func TestGatewayHandleWebSocketNotSupported(t *testing.T) {
 	g := &AnthropicGateway{}
 	if _, err := g.HandleWebSocket(context.Background(), nil); err != sdk.ErrNotSupported {
 		t.Fatalf("HandleWebSocket error = %v, want ErrNotSupported", err)
-	}
-}
-
-func TestGatewayForwardModelsAndUnknownAccount(t *testing.T) {
-	g := newTestGateway(t)
-
-	rec := httptest.NewRecorder()
-	outcome, err := g.forwardHTTP(context.Background(), &providerRequest{
-		Headers: http.Header{"X-Original-Path": []string{"/v1/models"}},
-		Writer:  rec,
-	})
-
-	if err != nil {
-		t.Fatalf("Forward models returned error: %v", err)
-	}
-	if outcome.Kind != sdk.OutcomeSuccess || rec.Code != http.StatusOK {
-		t.Fatalf("models outcome/recorder = %#v/%d", outcome, rec.Code)
-	}
-
-	outcome, err = g.forwardHTTP(context.Background(), &providerRequest{
-		Account: &sdk.Account{ID: 1, Type: "mystery", Credentials: map[string]string{}},
-		Headers: http.Header{},
-		Body:    []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
-	})
-
-	if err == nil {
-		t.Fatalf("Forward unknown account type returned nil error")
-	}
-	if outcome.Kind != sdk.OutcomeAccountDead {
-		t.Fatalf("unknown account outcome = %#v", outcome)
 	}
 }

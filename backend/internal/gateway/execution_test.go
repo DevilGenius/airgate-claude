@@ -15,7 +15,15 @@ import (
 	"github.com/DevilGenius/airgate-sdk/protocol"
 )
 
-type messagesSink struct{ strings.Builder }
+type messagesSink struct {
+	checkpoints []execution.Snapshot
+	strings.Builder
+}
+
+func (s *messagesSink) Checkpoint(_ context.Context, snapshot execution.Snapshot) error {
+	s.checkpoints = append(s.checkpoints, snapshot.Clone())
+	return nil
+}
 
 func (s *messagesSink) Emit(_ context.Context, output protocol.Output) error {
 	_, err := s.Write(output.Native.Data)
@@ -112,12 +120,64 @@ func TestNativeMessagesCredentialFailure(t *testing.T) {
 	defer g.fpPool.Close()
 	g.tokenMgr = newTokenManager(g, g.logger)
 	for _, code := range []int{401, 403, 429, 503} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Retry-After", "7"); w.WriteHeader(code) }))
+		const body = `{"type":"error","error":{"type":"api_error","message":"provider detail"}}`
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, body)
+		}))
 		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "key", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"model":"original","messages":[],"max_tokens":10}`)}}}
 		result, err := g.Execute(t.Context(), req, &messagesSink{})
 		server.Close()
-		if err != nil || result.Validate() != nil || result.Failure == nil || result.Failure.HTTPStatus != code || (code == 429 && result.Failure.RetryAfter != 7*time.Second) {
+		if err != nil || result.Validate() != nil || string(result.UpstreamErrorBody()) != body || result.Failure == nil || result.Failure.HTTPStatus != code || (code == 429 && result.Failure.RetryAfter != 7*time.Second) {
 			t.Fatal(code, result.Failure, err)
+		}
+	}
+}
+
+func TestNativeMessagesFailurePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   execution.FailureClass
+	}{
+		{400, `{"error":{"message":"account has been suspended"}}`, execution.AccountDisabled},
+		{400, `{"error":{"message":"feature disabled"}}`, execution.InvalidRequest},
+		{0, `{"type":"error","error":{"type":"invalid_request_error"}}`, execution.InvalidRequest},
+		{0, `{"type":"error","error":{"type":"rate_limit_error"}}`, execution.RateLimited},
+	} {
+		var r execution.Result
+		if tc.status > 0 {
+			r = execution.HTTPFailure(tc.status, nil)
+		}
+		r = classifyMessagesFailure(r.WithUpstreamError([]byte(tc.body)))
+		if r.Validate() != nil || r.Failure.Class != tc.want || tc.status == 0 && r.Evidence != execution.PossiblyExecuted {
+			t.Fatalf("%s %+v", tc.body, r.Failure)
+		}
+	}
+}
+
+func TestNativeMessagesProviderErrorIsNotOutput(t *testing.T) {
+	const problem = `{"type":"error","error":{"type":"api_error","message":"provider detail"}}`
+	for _, stream := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: error\ndata: "+problem+"\n\n")
+				return
+			}
+			_, _ = io.WriteString(w, problem)
+		}))
+		g := &AnthropicGateway{logger: slog.Default(), stdPool: NewStandardTransportPool(), fpPool: NewFingerprintTransportPool()}
+		data, _ := json.Marshal(map[string]any{"messages": []any{}, "max_tokens": 10, "stream": stream})
+		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "key", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: data}}}
+		sink := new(messagesSink)
+		result, err := g.Execute(t.Context(), req, sink)
+		server.Close()
+		g.stdPool.Close()
+		g.fpPool.Close()
+		if err == nil || result.Validate() != nil || result.Evidence != execution.PossiblyExecuted || string(result.UpstreamErrorBody()) != problem || sink.Len() != 0 {
+			t.Fatalf("stream=%t: result=%+v err=%v output=%q", stream, result, err, sink.String())
 		}
 	}
 }
@@ -135,10 +195,14 @@ func TestNativeMessagesStreamRetainsUsageOnDisconnect(t *testing.T) {
 		}))
 		g := &AnthropicGateway{logger: slog.Default(), stdPool: NewStandardTransportPool(), fpPool: NewFingerprintTransportPool()}
 		req := execution.Request{Interface: protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"}, Account: execution.Account{ID: "1", Platform: "claude", Type: "apikey", Credentials: map[string]string{"api_key": "key", "base_url": server.URL}}, Model: "mapped", Deadline: time.Now().Add(time.Minute), Input: protocol.Input{Native: &protocol.RawRequest{Body: []byte(`{"stream":true,"max_tokens":10,"messages":[]}`)}}}
-		result, err := g.Execute(t.Context(), req, &messagesSink{})
+		sink := new(messagesSink)
+		result, err := g.Execute(t.Context(), req, sink)
 		server.Close()
 		g.stdPool.Close()
 		g.fpPool.Close()
+		if len(sink.checkpoints) < 2 || sink.checkpoints[1].Usage.Complete || sink.checkpoints[1].Usage.Items[0].Dimensions["output"] != "7" || sink.checkpoints[len(sink.checkpoints)-1].Completed != stop {
+			t.Fatal("lost cumulative measurement or premature completion", sink.checkpoints)
+		}
 		if result.Timing.FirstEventMs <= 0 || result.Timing.FirstTokenMs < result.Timing.FirstEventMs || result.Timing.WSDialMs != 0 {
 			t.Fatal(stop, result.Timing)
 		}

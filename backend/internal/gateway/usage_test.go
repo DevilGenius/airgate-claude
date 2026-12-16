@@ -103,6 +103,37 @@ func TestUsageTransport(t *testing.T) {
 	}
 }
 
+func TestUsageDistinguishesEmptyFromZero(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer empty" {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer partial" {
+			_, _ = w.Write([]byte(`{"five_hour":{},"seven_day":{"utilization":null}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"five_hour":{"utilization":0}}`))
+	}))
+	defer server.Close()
+	withUsageEndpoint(t, server.URL)
+	g := &AnthropicGateway{logger: testLogger()}
+	_, _, body, err := g.HandleRequest(t.Context(), "POST", "usage/accounts", "", nil, []byte(`[
+		{"id":1,"credentials":{"access_token":"empty"}},
+		{"id":2,"credentials":{"access_token":"zero"}},
+		{"id":3,"credentials":{"access_token":"partial"}}
+	]`))
+	var resp accountUsageAccountsResponse
+	if err != nil || json.Unmarshal(body, &resp) != nil || len(resp.Errors) != 2 || len(resp.Accounts) != 1 || len(resp.Accounts["2"].Windows) != 1 {
+		t.Fatal(string(body), err)
+	}
+	for i, id := range []int64{1, 3} {
+		if e := resp.Errors[i]; e.ID != id || e.Failure == nil || e.Failure.Reason != "no_usage" {
+			t.Fatal(string(body))
+		}
+	}
+}
+
 func TestHandleRequestUsageAccountsSuccessAndError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -129,7 +160,7 @@ func TestHandleRequestUsageAccountsSuccessAndError(t *testing.T) {
 	if len(resp.Accounts["1"].Windows) != 3 {
 		t.Fatalf("account 1 windows = %#v", resp.Accounts["1"].Windows)
 	}
-	if len(resp.Errors) != 1 || resp.Errors[0].ID != 2 {
+	if len(resp.Errors) != 1 || resp.Errors[0].ID != 2 || resp.Errors[0].Failure == nil || resp.Errors[0].Failure.Failure.HTTPStatus != 401 || !strings.Contains(string(resp.Errors[0].Failure.Diagnostic), "bad token") {
 		t.Fatalf("errors = %#v", resp.Errors)
 	}
 }

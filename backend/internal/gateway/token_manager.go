@@ -343,7 +343,12 @@ func isNonRetryableRefreshError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	return nonRetryableRefreshReason(err.Error()) != ""
+}
+
+// Only these fixed identifiers may enter a refresh error or cooldown log.
+func nonRetryableRefreshReason(text string) string {
+	msg := strings.ToLower(text)
 	nonRetryableKeywords := []string{
 		"invalid_grant",
 		"invalid_client",
@@ -354,8 +359,8 @@ func isNonRetryableRefreshError(err error) bool {
 	}
 	for _, keyword := range nonRetryableKeywords {
 		if strings.Contains(msg, keyword) {
-			return true
+			return keyword
 		}
 	}
-	return false
+	return ""
 }
