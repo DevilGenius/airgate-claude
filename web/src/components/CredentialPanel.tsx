@@ -1,5 +1,5 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react';
-import { cssVar } from '@devilgenius/airgate-theme';
+import { cssVar } from '#sdk/helpers';
 
 const badgeStyle: CSSProperties = {
   display: 'inline-block',

@@ -1,7 +1,6 @@
 # Dependencies
 web/node_modules/
-web/.pnpm-store/
-web/.pnpm-store-tmp/
+/web/.airgate-sdk/
 
 # Build output
 backend/backend

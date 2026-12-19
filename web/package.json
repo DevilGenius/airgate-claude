@@ -3,15 +3,17 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "packageManager": "pnpm@12.15.0",
+  "packageManager": "bun@1.5.0",
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "sdk": "bun prepare-sdk.mjs",
+    "postinstall": "bun run sdk",
+    "build": "bun run sdk && vite build",
+    "dev": "bun run sdk && vite build --watch",
+    "test": "bun run sdk && vitest run",
+    "test:coverage": "bun run sdk && vitest run --coverage",
+    "type-check": "bun run sdk && tsc --noEmit"
   },
   "dependencies": {
-    "@devilgenius/airgate-theme": "https://github.com/DevilGenius/airgate-sdk/releases/download/v0.2.20/airgate-theme-v0.2.20.tgz",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -27,5 +29,12 @@
     "typescript": "^7.0.2",
     "vite": "^8.0.16",
     "vitest": "^4.1.9"
+  },
+  "trustedDependencies": [
+    "esbuild"
+  ],
+  "imports": {
+    "#sdk/plugin": "./.airgate-sdk/plugin.tsx",
+    "#sdk/*": "./.airgate-sdk/*.ts"
   }
 }

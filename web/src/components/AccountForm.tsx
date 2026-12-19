@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { cssVar } from '@devilgenius/airgate-theme';
+import { cssVar } from '#sdk/helpers';
 import { CredentialInput, CredentialPanel } from './CredentialPanel';
 import type {
   AccountFormProps,
   PluginBatchAccountInput,
   PluginOAuthBatchExchangeResult,
-} from '@devilgenius/airgate-theme/plugin';
+} from '#sdk/plugin';
 
 type BatchExchangeResult = PluginOAuthBatchExchangeResult;
 type BatchAccountInput = PluginBatchAccountInput;
