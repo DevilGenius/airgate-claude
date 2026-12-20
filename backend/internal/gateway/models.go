@@ -185,16 +185,6 @@ type tokenUsage struct {
 	reasoningOutputTokens int
 }
 
-func newTokenUsage(modelID string, tokens tokenUsage, firstEventMs int64) *sdk.Usage {
-	usage := &sdk.Usage{
-		Model:        modelID,
-		Currency:     usageCurrencyUSD,
-		FirstEventMs: firstEventMs,
-	}
-	setUsageTokens(usage, tokens)
-	return usage
-}
-
 func setUsageTokens(usage *sdk.Usage, tokens tokenUsage) {
 	if usage == nil {
 		return

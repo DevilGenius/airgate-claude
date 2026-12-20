@@ -231,15 +231,3 @@ func bigramSet(s string) map[string]struct{} {
 // ──────────────────────────────────────────────────────
 // 响应构造
 // ──────────────────────────────────────────────────────
-
-// ccRejectBody 返回 Anthropic 原生格式的 403 错误体
-// 模拟上游响应格式，客户端无需改造即可识别
-func ccRejectBody(reason string) []byte {
-	return jsonMarshal(map[string]any{
-		"type": "error",
-		"error": map[string]any{
-			"type":    "permission_error",
-			"message": "This endpoint only accepts traffic from the official Claude Code CLI (" + reason + ").",
-		},
-	})
-}

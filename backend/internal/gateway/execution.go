@@ -140,7 +140,7 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	if err != nil {
 		return execution.HTTPTransportFailure(err, "upstream transport failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		failure := classifyMessagesFailure(execution.ReadHTTPFailure(response))
 		if failure.Failure.Class == execution.RateLimited && failure.Failure.RetryAfter == 0 {
