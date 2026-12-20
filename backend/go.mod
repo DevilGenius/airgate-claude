@@ -3,13 +3,12 @@ module github.com/DevilGenius/airgate-claude/backend
 go 1.27.3
 
 require (
-	github.com/DevilGenius/airgate-sdk v0.2.20
+	github.com/DevilGenius/airgate-sdk v0.3.0
 	github.com/imroc/req/v3 v3.57.0
 	github.com/refraction-networking/utls v1.8.2
 	github.com/tidwall/gjson v1.18.0
 	github.com/tidwall/sjson v1.2.5
 	golang.org/x/net v0.60.0
-	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -38,4 +37,5 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
