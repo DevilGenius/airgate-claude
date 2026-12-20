@@ -11,7 +11,8 @@
     "dev": "bun run sdk && vite build --watch",
     "test": "bun run sdk && vitest run",
     "test:coverage": "bun run sdk && vitest run --coverage",
-    "type-check": "bun run sdk && tsc --noEmit"
+    "type-check": "bun run sdk && tsc --noEmit",
+    "lint": "oxlint src"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -26,6 +27,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "@vitest/coverage-v8": "^4.1.9",
     "jsdom": "^29.1.1",
+    "oxlint": "1.98.0",
     "typescript": "^7.0.2",
     "vite": "^8.0.16",
     "vitest": "^4.1.9"
