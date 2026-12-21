@@ -76,7 +76,7 @@ func preprocessBody(body []byte) []byte {
 	// 剥离空 text / 非法位置 thinking 块，避免上游 400
 	body = sanitizeBody(body)
 
-	return body
+	return repairThinkingBudget(body)
 }
 
 // claudeCodeSystemPrompt Claude Code 的标准 system prompt

@@ -31,7 +31,7 @@ func (g *AnthropicGateway) Describe(context.Context) (execution.Description, err
 		Interface:   protocol.Interface{Protocol: "messages", Operation: "generate", Transport: "http"},
 		BaseURLRule: execution.BaseURLRule{Default: defaultBaseURL, OptionalSuffix: "/v1"},
 		HTTPPaths:   generation.HTTPPaths("messages"), MeterScheme: nativeMessagesScheme, MeterVersion: 1,
-		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "strict_tools", "reasoning", "cache_control", "sampling", "image", "search", "web_fetch"}},
+		Capabilities: protocol.Capabilities{Features: []string{"tools", "tool_choice", "parallel_tools", "disable_parallel_tools", "strict_tools", "structured_output", "reasoning", "cache_control", "sampling", "image", "file", "search", "web_fetch"}},
 	}
 	return execution.Description{Templates: []execution.Template{
 		{ID: "api_key", AccountType: "apikey", Interfaces: []execution.Endpoint{endpoint}},
@@ -117,6 +117,9 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nativeMessagesFailure(execution.NotSent, execution.InvalidRequest, "invalid request"), err
+	}
+	if body["thinking"] != nil {
+		encoded = repairThinkingBudget(encoded)
 	}
 	if account.Type != "apikey" {
 		encoded = preprocessOAuthBody(encoded, account)
