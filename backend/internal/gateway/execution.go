@@ -90,9 +90,6 @@ func (g *AnthropicGateway) Execute(ctx context.Context, req execution.Request, s
 		if g.tokenMgr == nil {
 			return nativeMessagesFailure(execution.NotSent, execution.Authentication, "OAuth manager unavailable"), nil
 		}
-		if strings.EqualFold(account.Credentials["claude_code_only"], "true") {
-			return nativeMessagesFailure(execution.NotSent, execution.Unsupported, "Claude Code identity validation not available in native ingress"), nil
-		}
 		previous := maps.Clone(account.Credentials)
 		updated, err := g.tokenMgr.ensureValidToken(ctx, account)
 		if err != nil {

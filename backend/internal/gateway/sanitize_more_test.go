@@ -3,8 +3,20 @@ package gateway
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 )
+
+func TestSanitizeBodyStripsEmptyTextAndMidThinking(t *testing.T) {
+	in := []byte(`{"messages":[
+		{"role":"user","content":[{"type":"text","text":""},{"type":"text","text":"hi"}]},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"ok"}]}
+	]}`)
+	got := string(sanitizeBody(in))
+	if !strings.Contains(got, `"text":"hi"`) || strings.Contains(got, `"text":""`) || strings.Contains(got, `"thinking":"..."`) {
+		t.Fatalf("unexpected sanitized content: %s", got)
+	}
+}
 
 func TestSanitizeBodyNoopCases(t *testing.T) {
 	for _, body := range [][]byte{
@@ -46,13 +58,13 @@ func TestFilterContentBlocksThinkingRules(t *testing.T) {
 	out := sanitizeBody(body)
 	got := string(out)
 
-	if contains(got, `"thinking":"drop"`) {
+	if strings.Contains(got, `"thinking":"drop"`) {
 		t.Fatalf("non-assistant thinking block survived: %s", got)
 	}
-	if !contains(got, `"text":"hi"`) {
+	if !strings.Contains(got, `"text":"hi"`) {
 		t.Fatalf("user text was removed: %s", got)
 	}
-	if !contains(got, `"redacted_thinking"`) {
+	if !strings.Contains(got, `"redacted_thinking"`) {
 		t.Fatalf("assistant final redacted thinking block was removed: %s", got)
 	}
 }
